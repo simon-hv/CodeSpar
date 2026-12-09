@@ -17,6 +17,12 @@ export type SessionStatus = z.infer<typeof SessionStatus>;
 export const SessionEndReason = z.enum(['user', 'idle', 'timer', 'server_restart', 'error']);
 export type SessionEndReason = z.infer<typeof SessionEndReason>;
 
+/**
+ * Overtime window offered when the candidate chooses "Keep going" after the timer (SPEC §7):
+ * the server reschedules its duration timer for this long instead of ending the session.
+ */
+export const OVERTIME_MINUTES = 15;
+
 /** `POST /api/sessions` */
 export const CreateSessionRequest = z.strictObject({ problemId: ProblemId });
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequest>;
@@ -29,6 +35,11 @@ export const SessionInfo = z.strictObject({
   createdAt: z.string(),
   endedAt: z.string().optional(),
   endReason: SessionEndReason.optional(),
+  /**
+   * SPEC §7 overtime: when the candidate chose "Keep going", the new deadline the server
+   * rescheduled its duration timer to. Absent while the session runs to its manifest deadline.
+   */
+  overtimeUntil: z.string().optional(),
   /** SPEC §7 debrief summary, once the session ended and a report exists (public scores). */
   debrief: DebriefSummary.optional(),
   problem: PublicProblem.optional(),

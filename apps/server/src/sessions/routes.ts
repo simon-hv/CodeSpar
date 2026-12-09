@@ -82,6 +82,19 @@ export async function sessionRoutes(app: FastifyInstance, opts: SessionRoutesOpt
     }
   });
 
+  /**
+   * SPEC §7 overtime: "Keep going" reschedules the duration timer instead of ending the
+   * session. The new deadline comes back in `SessionInfo.overtimeUntil` so the client timer
+   * stays in sync with the server; the session still ends (with a debrief) on that deadline.
+   */
+  app.post<{ Params: { id: string } }>('/api/sessions/:id/overtime', async (req, reply) => {
+    try {
+      return SessionResponse.parse({ session: await manager.extend(req.params.id) });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
   // ---- files ----
 
   app.get<{ Params: { id: string } }>('/api/sessions/:id/files', async (req, reply) => {

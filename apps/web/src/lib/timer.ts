@@ -7,6 +7,11 @@ export function remainingMs(createdAt: string, durationMinutes: number, now: num
   return Date.parse(createdAt) + durationMinutes * 60_000 - now;
 }
 
+/** Milliseconds until an absolute deadline (negative once it has passed: overtime). */
+export function remainingUntil(deadlineIso: string, now: number): number {
+  return Date.parse(deadlineIso) - now;
+}
+
 export function timerPhase(remaining: number): TimerPhase {
   if (remaining <= 0) return 'over';
   if (remaining <= WARNING_MS) return 'warning';

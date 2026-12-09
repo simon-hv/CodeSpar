@@ -356,6 +356,49 @@ describe('debrief (SPEC §7)', () => {
     expect(JSON.parse(await readFile(reportPath(id), 'utf8')).status).toBe('complete');
   });
 
+  it('keeps the session alive on overtime and ends it on the new deadline', async () => {
+    await build({ sessionTimerMs: 300 });
+    const id = await createSession();
+
+    // The route exposes the default 15-minute overtime window.
+    const extended = await app.inject({ method: 'POST', url: `/api/sessions/${id}/overtime` });
+    expect(extended.statusCode).toBe(200);
+    const session = SessionResponse.parse(extended.json()).session;
+    expect(session.overtimeUntil).toBeDefined();
+    expect(Date.parse(session.overtimeUntil!) - Date.now()).toBeGreaterThan(14 * 60_000);
+
+    // The original 300 ms timer was cancelled: still running well past it.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const still = await app.inject({ method: 'GET', url: `/api/sessions/${id}` });
+    expect(still.statusCode).toBe(200);
+    expect(SessionResponse.parse(still.json()).session.status).toBe('running');
+
+    // A short window (test tuning) ends with reason 'timer' and a debrief, like any timer end.
+    await app.sessions.extend(id, 0.02);
+    const started = Date.now();
+    let ended = still;
+    while (
+      ended.statusCode === 200 &&
+      SessionResponse.parse(ended.json()).session.status === 'running'
+    ) {
+      if (Date.now() - started > 10_000) throw new Error('session did not end after overtime');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      ended = await app.inject({ method: 'GET', url: `/api/sessions/${id}` });
+    }
+    const final = SessionResponse.parse(ended.json()).session;
+    expect(final.endReason).toBe('timer');
+    expect(final.debrief?.available).toBe(true);
+    expect(final.overtimeUntil).toBeUndefined(); // cleared once the session ended
+  }, 15_000);
+
+  it('refuses overtime after the session ended', async () => {
+    await build();
+    const id = await createSession();
+    await endSession(id);
+    const res = await app.inject({ method: 'POST', url: `/api/sessions/${id}/overtime` });
+    expect(res.statusCode).toBe(404);
+  });
+
   it('does not double-debrief when End and the timer race', async () => {
     await build({ sessionTimerMs: 10 ** 9 });
     const id = await createSession();

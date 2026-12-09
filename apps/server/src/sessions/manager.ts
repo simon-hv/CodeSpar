@@ -4,6 +4,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import {
   SessionId,
+  OVERTIME_MINUTES,
   debriefSummary,
   DebriefSummary,
   toPublicProblem,
@@ -83,6 +84,8 @@ const SessionMeta = z.object({
   status: z.enum(['starting', 'running', 'ended']),
   endedAt: z.string().optional(),
   endReason: z.enum(['user', 'idle', 'timer', 'server_restart', 'error']).optional(),
+  /** SPEC §7 overtime: the deadline the duration timer was rescheduled to (while running). */
+  overtimeUntil: z.string().optional(),
   /** SPEC §7 debrief summary, set once report.json has been written. */
   debrief: DebriefSummary.optional(),
 });
@@ -248,6 +251,34 @@ export class SessionManager {
     }
   }
 
+  /**
+   * SPEC §7 overtime: keeps a running session alive by rescheduling the duration timer for a
+   * fresh window (the client's "Keep going" calls this). Ends on the new deadline with reason
+   * 'timer' and a debrief, exactly like an unextended session. Fractional windows are accepted
+   * for tests/tuning; the HTTP route only exposes whole minutes.
+   */
+  async extend(id: string, minutes = OVERTIME_MINUTES): Promise<SessionInfo> {
+    const session = this.sessions.get(id);
+    if (!session) throw new SessionError('session not found or ended', 404);
+    if (session.meta.status !== 'running') throw new SessionError('session is not running', 409);
+    // An end (timer/End) is in flight: don't reschedule a timer that is about to end the session.
+    if (this.ending.has(id)) throw new SessionError('session is ending', 409);
+    const ms = Math.max(0.1, minutes) * 60_000;
+    if (session.timer) clearTimeout(session.timer);
+    const deadline = Date.now() + ms;
+    session.timer = setTimeout(() => {
+      void this.end(id, 'timer').catch(() => undefined);
+    }, ms);
+    session.timer.unref();
+    session.meta.overtimeUntil = new Date(deadline).toISOString();
+    await this.saveMeta(session.dir, session.meta);
+    this.log.info(
+      { sessionId: id, overtimeUntil: session.meta.overtimeUntil },
+      'overtime extended',
+    );
+    return this.toInfo(session.meta, session.problem);
+  }
+
   private async endOnce(
     id: string,
     reason: SessionEndReason,
@@ -294,6 +325,7 @@ export class SessionManager {
     session.meta.status = 'ended';
     session.meta.endedAt = new Date().toISOString();
     session.meta.endReason = reason;
+    session.meta.overtimeUntil = undefined;
     if (debrief) session.meta.debrief = debrief;
     await session.log.append({ type: 'session_end', reason });
     await this.saveMeta(session.dir, session.meta);
@@ -719,6 +751,7 @@ export class SessionManager {
       createdAt: meta.createdAt,
       ...(meta.endedAt ? { endedAt: meta.endedAt } : {}),
       ...(meta.endReason ? { endReason: meta.endReason } : {}),
+      ...(meta.overtimeUntil ? { overtimeUntil: meta.overtimeUntil } : {}),
       ...(meta.debrief ? { debrief: meta.debrief } : {}),
       ...(problem ? { problem: toPublicProblem(problem.manifest, problem.source) } : {}),
     };

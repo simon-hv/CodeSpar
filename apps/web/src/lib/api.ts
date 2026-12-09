@@ -68,6 +68,9 @@ export const api = {
     }),
   endSession: (id: string) =>
     request(SessionResponse, `/api/sessions/${enc(id)}/end`, { method: 'POST' }),
+  /** SPEC §7 overtime: reschedules the session timer ("Keep going" after the timer). */
+  overtime: (id: string) =>
+    request(SessionResponse, `/api/sessions/${enc(id)}/overtime`, { method: 'POST' }),
   /** SPEC §7 public debrief (no hidden ids, acceptance, solution or notes). */
   report: (id: string) => request(PublicDebriefReport, `/api/sessions/${enc(id)}/report`),
   /** Full debrief incl. the reference solution and interviewer notes (sanctioned reveal). */

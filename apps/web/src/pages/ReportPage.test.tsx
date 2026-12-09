@@ -24,13 +24,13 @@ const baseScores = [
     axis: 'understanding',
     weight: 0.2,
     score: 4,
-    justification: 'Read the brief and explored the code.',
+    justification: 'Read the brief and explored the code before editing.',
   },
   {
     axis: 'debugging',
     weight: 0.25,
     score: 3,
-    justification: 'Fixed one bug without reproducing it.',
+    justification: 'Reproduced the failure, formed a hypothesis, then verified the fix.',
   },
   {
     axis: 'agent_usage',
@@ -47,6 +47,9 @@ const baseScores = [
   { axis: 'code_quality', weight: 0.1, score: 4, justification: 'Small, focused diff.' },
   { axis: 'time_management', weight: 0.1, score: 3, justification: 'Finished with time to spare.' },
 ];
+
+/** The public projection is redacted: the same axes with placeholder justifications. */
+const publicScores = baseScores.map((score) => ({ ...score, justification: '[redacted]' }));
 
 const publicReport = (over: Partial<PublicDebriefReport> = {}): PublicDebriefReport =>
   ({
@@ -73,10 +76,10 @@ const publicReport = (over: Partial<PublicDebriefReport> = {}): PublicDebriefRep
     },
     bugs: [{ status: 'fixed', evidence: 'Fixed the off-by-one in the counter.' }],
     feature: { status: 'implemented', summary: 'Added the summary command.' },
-    timeline: ['Started.', 'Fixed a bug.', 'Tests passed.'],
-    scores: baseScores,
+    timeline: ['[redacted]', '[redacted]', '[redacted]'],
+    scores: publicScores,
     overallScore: 4,
-    improvements: ['Reproduce first.', 'Check edge cases.', 'Keep the diff small.'],
+    improvements: ['[redacted]', '[redacted]', '[redacted]'],
     generatedAt: '2026-12-09T11:05:00.000Z',
     ...over,
   }) as PublicDebriefReport;
@@ -117,24 +120,28 @@ const fullReport = (over: Partial<DebriefReport> = {}): DebriefReport =>
         id: 'deadbeef-bug-a',
         location: 'src/a.ts:12',
         status: 'fixed',
-        evidence: 'Fixed the off-by-one in the counter.',
+        evidence: 'Full bug evidence: fixed the off-by-one after reproducing it.',
       },
       {
         id: 'deadbeef-bug-b',
         location: 'src/b.ts:4',
         status: 'not_fixed',
-        evidence: 'The guard was never changed.',
+        evidence: 'Full bug evidence: the guard was never changed.',
       },
     ],
     feature: {
       status: 'implemented',
-      summary: 'Added the summary command.',
+      summary: 'Full feature summary: added the summary command and its tests.',
       acceptance: ['hidden acceptance one', 'hidden acceptance two'],
     },
-    timeline: ['Started.', 'Fixed a bug.', 'Tests passed.'],
+    timeline: [
+      'Full timeline: explored the code.',
+      'Full timeline: fixed the bug.',
+      'Full timeline: ran the tests.',
+    ],
     scores: baseScores,
     overallScore: 4,
-    improvements: ['Reproduce first.', 'Check edge cases.', 'Keep the diff small.'],
+    improvements: ['Full improvement one.', 'Full improvement two.', 'Full improvement three.'],
     generatedAt: '2026-12-09T11:05:00.000Z',
     reveal: { solution: '--- a/src/a.ts\n+return a + 1;\n', notes: 'Interviewer notes CANARY' },
     ...over,
@@ -154,7 +161,19 @@ describe('ReportPage', () => {
     expect(screen.getByText('Fixed the off-by-one in the counter.')).toBeTruthy();
     expect(screen.getByText('Added the summary command.')).toBeTruthy();
     expect(screen.getByText('Debugging')).toBeTruthy();
-    expect(screen.getByText(/Fixed one bug without reproducing it\./)).toBeTruthy();
+    // Public projection: the coach prose is redacted, not leaked.
+    expect(screen.getAllByText('[redacted]').length).toBeGreaterThan(0);
+    expect(
+      screen.queryByText('Reproduced the failure, formed a hypothesis, then verified the fix.'),
+    ).toBeNull();
+    expect(screen.queryByText('Full timeline: explored the code.')).toBeNull();
+    expect(screen.queryByText('Full improvement one.')).toBeNull();
+    expect(
+      screen.queryByText('Full bug evidence: fixed the off-by-one after reproducing it.'),
+    ).toBeNull();
+    expect(
+      screen.queryByText('Full feature summary: added the summary command and its tests.'),
+    ).toBeNull();
 
     // Public projection: no hidden ids, locations, acceptance or hidden output.
     expect(screen.queryByText('deadbeef-bug-a')).toBeNull();
@@ -171,6 +190,19 @@ describe('ReportPage', () => {
     expect(screen.getByText('hidden acceptance one')).toBeTruthy();
     expect(screen.getByText(/CANARY_OUTPUT/)).toBeTruthy();
     expect(screen.getByText(/Interviewer notes CANARY/)).toBeTruthy();
+    // Revealed: the full report's coach prose, matching `?reveal=1`.
+    expect(
+      screen.getByText('Reproduced the failure, formed a hypothesis, then verified the fix.'),
+    ).toBeTruthy();
+    expect(screen.getByText('Full timeline: explored the code.')).toBeTruthy();
+    expect(screen.getByText('Full improvement one.')).toBeTruthy();
+    expect(
+      screen.getByText('Full bug evidence: fixed the off-by-one after reproducing it.'),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('Full feature summary: added the summary command and its tests.'),
+    ).toBeTruthy();
+    expect(screen.queryByText('[redacted]')).toBeNull();
     expect(screen.getByRole('button', { name: 'Hide solution' })).toBeTruthy();
   });
 

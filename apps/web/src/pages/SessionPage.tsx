@@ -1,9 +1,10 @@
-import type {
-  AgentSettingsView,
-  RunCommandName,
-  SessionEndReason,
-  SessionInfo,
-  SessionWsMessage,
+import {
+  OVERTIME_MINUTES,
+  type AgentSettingsView,
+  type RunCommandName,
+  type SessionEndReason,
+  type SessionInfo,
+  type SessionWsMessage,
 } from '@mock-coding/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
@@ -202,6 +203,13 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
     (msg: SessionWsMessage) => {
       if (msg.type === 'session_ended') {
         setEnded({ reason: msg.reason, at: new Date().toISOString() });
+        // The server runs the debrief before emitting `session_ended`, but this page's session
+        // query was fetched earlier: refetch so the ended dialog links to the report instead of
+        // claiming none was produced (timer/idle ends never go through the End button).
+        void queryClient
+          .fetchQuery({ queryKey: ['session', sessionId], queryFn: () => api.session(sessionId) })
+          .then((res) => queryClient.setQueryData(['session', sessionId], res))
+          .catch(() => undefined);
         return;
       }
       if (msg.type !== 'file_changed') return;
@@ -325,6 +333,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [timeUpPrompt, setTimeUpPrompt] = useState(false);
   const [ending, setEnding] = useState(false);
+  const [extending, setExtending] = useState(false);
   const timeUpKey = `mock-coding:timeup-dismissed:${sessionId}`;
 
   const endSession = useCallback(async () => {
@@ -357,6 +366,27 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
     [live, timeUpKey],
   );
 
+  /**
+   * "Keep going" must actually keep the session alive: ask the server to reschedule its
+   * duration timer (the client countdown alone would still be cut off by the server timer).
+   * The response carries the new deadline, so the top-bar timer follows the server.
+   */
+  const keepGoing = useCallback(async () => {
+    setExtending(true);
+    try {
+      const res = await api.overtime(sessionId);
+      queryClient.setQueryData(['session', sessionId], res);
+      // Drop the dismissal marker so the next window prompts instead of ending silently.
+      sessionStorage.removeItem(timeUpKey);
+      setTimeUpPrompt(false);
+      setNotice({ text: `Overtime: ${OVERTIME_MINUTES} more minutes.`, tone: 'info' });
+    } catch (err) {
+      setNotice({ text: `Could not extend the session: ${errorText(err)}`, tone: 'error' });
+    } finally {
+      setExtending(false);
+    }
+  }, [queryClient, sessionId, timeUpKey]);
+
   // ---------------------------------------------------------------- render
   const dirtyPaths = useMemo(
     () => new Set(tabsState.tabs.filter(isDirty).map((t) => t.path)),
@@ -371,8 +401,13 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
         timer={
           problem && (
             <SessionTimer
-              createdAt={initial.createdAt}
-              durationMinutes={problem.durationMinutes}
+              deadline={
+                initial.overtimeUntil ??
+                new Date(
+                  Date.parse(initial.createdAt) + problem.durationMinutes * 60_000,
+                ).toISOString()
+              }
+              durationMinutes={initial.overtimeUntil ? OVERTIME_MINUTES : problem.durationMinutes}
               endedAt={ended?.at}
               onPhase={onTimerPhase}
             />
@@ -530,12 +565,10 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
               <button
                 type="button"
                 className={dialogButton.neutral}
-                onClick={() => {
-                  sessionStorage.setItem(timeUpKey, '1');
-                  setTimeUpPrompt(false);
-                }}
+                disabled={extending}
+                onClick={() => void keepGoing()}
               >
-                Keep going
+                {extending ? 'Extending…' : `Keep going (${OVERTIME_MINUTES} more minutes)`}
               </button>
               <button
                 type="button"
@@ -550,7 +583,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
         >
           <p>
             The {problem?.durationMinutes ?? ''} minutes are over. End the session now, or keep
-            going in overtime (the timer keeps counting).
+            going in overtime ({OVERTIME_MINUTES} more minutes).
           </p>
         </Dialog>
       )}

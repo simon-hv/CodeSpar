@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { formatRemaining, remainingMs, timerPhase, type TimerPhase } from '../lib/timer';
+import { formatRemaining, remainingUntil, timerPhase, type TimerPhase } from '../lib/timer';
 
 export interface SessionTimerProps {
-  createdAt: string;
+  /** Absolute end of the current window (manifest deadline or the overtime deadline). */
+  deadline: string;
+  /** Length of the current window, for the tooltip. */
   durationMinutes: number;
   /** Frozen display once the session has ended. */
   endedAt?: string;
@@ -16,7 +18,7 @@ const PHASE_CLASS: Record<TimerPhase, string> = {
   over: 'bg-red-800 text-white',
 };
 
-export function SessionTimer({ createdAt, durationMinutes, endedAt, onPhase }: SessionTimerProps) {
+export function SessionTimer({ deadline, durationMinutes, endedAt, onPhase }: SessionTimerProps) {
   const [now, setNow] = useState(() => Date.now());
   const frozenAt = endedAt ? Date.parse(endedAt) : undefined;
 
@@ -26,7 +28,7 @@ export function SessionTimer({ createdAt, durationMinutes, endedAt, onPhase }: S
     return () => clearInterval(id);
   }, [frozenAt]);
 
-  const remaining = remainingMs(createdAt, durationMinutes, frozenAt ?? now);
+  const remaining = remainingUntil(deadline, frozenAt ?? now);
   const phase = timerPhase(remaining);
 
   const lastPhase = useRef<TimerPhase | null>(null);

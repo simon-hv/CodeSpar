@@ -81,6 +81,13 @@ export function ReportPage({ sessionId }: { sessionId: string }) {
 
   const publicReport: PublicDebriefReport = reportQuery.data;
   const full: DebriefReport | undefined = reveal ? fullQuery.data : undefined;
+  /**
+   * Once the candidate reveals the report, every coach-authored field (score justifications,
+   * bug evidence, feature summary, timeline, improvements) comes from the full report — the
+   * public projection is redacted, so rendering it after "Show solution" would disagree with
+   * `GET /api/sessions/:id/report?reveal=1`.
+   */
+  const coach = full && full.status === 'complete' ? full : undefined;
 
   return (
     <div className="flex h-full flex-col">
@@ -115,15 +122,15 @@ export function ReportPage({ sessionId }: { sessionId: string }) {
           ) : (
             <>
               <Summary data={publicReport} />
-              <Scores data={publicReport} />
-              <Bugs bugs={publicReport.bugs} fullBugs={full?.bugs} />
+              <Scores data={coach?.scores ?? publicReport.scores} />
+              <Bugs bugs={publicReport.bugs} fullBugs={coach?.bugs} />
               <Feature
                 status={publicReport.feature.status}
-                summary={publicReport.feature.summary}
+                summary={coach?.feature.summary ?? publicReport.feature.summary}
               />
-              <Tests data={publicReport.tests} gradedOutput={full?.tests.graded?.outputTail} />
-              <Timeline data={publicReport} />
-              <Improvements data={publicReport} />
+              <Tests data={publicReport.tests} gradedOutput={coach?.tests.graded?.outputTail} />
+              <Timeline data={coach?.timeline ?? publicReport.timeline} />
+              <Improvements data={coach?.improvements ?? publicReport.improvements} />
               <RevealToggle
                 reveal={reveal}
                 onToggle={() => setReveal((value) => !value)}
@@ -162,8 +169,10 @@ function Summary({ data }: { data: PublicDebriefReport }) {
   );
 }
 
-function Scores({ data }: { data: PublicDebriefReport }) {
-  if (!data.scores?.length) return null;
+type AxisScores = NonNullable<PublicDebriefReport['scores']> | NonNullable<DebriefReport['scores']>;
+
+function Scores({ data }: { data: AxisScores | undefined }) {
+  if (!data?.length) return null;
   return (
     <section
       aria-labelledby="scores-heading"
@@ -173,7 +182,7 @@ function Scores({ data }: { data: PublicDebriefReport }) {
         Rubric scores
       </h2>
       <div className="grid gap-3 sm:grid-cols-2">
-        {data.scores.map((score) => (
+        {data.map((score) => (
           <div key={score.axis} className="rounded border border-ide-border bg-ide-bar p-3">
             <div className="flex items-center gap-2">
               <span className="flex-1 text-sm font-medium text-white">
@@ -216,7 +225,9 @@ function Bugs({ bugs, fullBugs }: { bugs: PublicBugFinding[]; fullBugs?: BugFind
                 </span>
               )}
             </div>
-            <p className="mt-2 text-sm text-ide-text">{bug.evidence}</p>
+            <p className="mt-2 text-sm text-ide-text">
+              {fullBugs?.[index]?.evidence ?? bug.evidence}
+            </p>
           </li>
         ))}
       </ul>
@@ -314,7 +325,7 @@ function TestCard({
   );
 }
 
-function Timeline({ data }: { data: PublicDebriefReport }) {
+function Timeline({ data }: { data: string[] }) {
   return (
     <section
       aria-labelledby="timeline-heading"
@@ -324,7 +335,7 @@ function Timeline({ data }: { data: PublicDebriefReport }) {
         Timeline
       </h2>
       <ol className="space-y-1 text-sm text-ide-text">
-        {data.timeline.map((entry, index) => (
+        {data.map((entry, index) => (
           <li key={index} className="flex gap-2">
             <span className="text-ide-muted">{index + 1}.</span>
             <span>{entry}</span>
@@ -335,8 +346,8 @@ function Timeline({ data }: { data: PublicDebriefReport }) {
   );
 }
 
-function Improvements({ data }: { data: PublicDebriefReport }) {
-  if (!data.improvements?.length) return null;
+function Improvements({ data }: { data: string[] | undefined }) {
+  if (!data?.length) return null;
   return (
     <section
       aria-labelledby="improvements-heading"
@@ -346,7 +357,7 @@ function Improvements({ data }: { data: PublicDebriefReport }) {
         Improvements for next time
       </h2>
       <ol className="list-decimal space-y-1 pl-5 text-sm text-ide-text">
-        {data.improvements.map((item, index) => (
+        {data.map((item, index) => (
           <li key={index}>{item}</li>
         ))}
       </ol>
