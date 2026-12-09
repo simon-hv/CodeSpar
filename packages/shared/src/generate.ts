@@ -1,0 +1,120 @@
+import { z } from 'zod';
+import { Difficulty, ProblemId } from './problem.js';
+
+/**
+ * Problem generator API (SPEC §8).
+ *
+ * Progress events are what the user sees while a problem is generated. They are STRICT and
+ * carry only coarse, spoiler-free data (step names, counts, check names + ok flags). Bug ids,
+ * symptoms, hints, locations, test output and solution content never go into an event.
+ */
+
+export const GeneratorLanguage = z.enum(['typescript', 'python']);
+export type GeneratorLanguage = z.infer<typeof GeneratorLanguage>;
+
+/** `POST /api/generate` — exactly one of `offerUrl` / `offerText`. */
+export const GenerateRequest = z
+  .strictObject({
+    offerUrl: z.url({ protocol: /^https?$/ }).optional(),
+    offerText: z.string().min(50, 'paste the full job offer').max(100_000).optional(),
+    language: GeneratorLanguage.optional(),
+    difficulty: Difficulty.optional(),
+    durationMinutes: z.number().int().min(20).max(120).optional(),
+  })
+  .refine((r) => Boolean(r.offerUrl) !== Boolean(r.offerText), {
+    message: 'give exactly one of offerUrl or offerText',
+  });
+export type GenerateRequest = z.infer<typeof GenerateRequest>;
+
+export const GenerateStep = z.enum([
+  'offer',
+  'analyze',
+  'design',
+  'reference',
+  'hidden-tests',
+  'workspace',
+  'docs',
+  'assemble',
+  'validate',
+  'repair',
+  'save',
+]);
+export type GenerateStep = z.infer<typeof GenerateStep>;
+
+export const GenerateStepStatus = z.enum(['started', 'done', 'failed']);
+
+/** Public offer analysis (company / stack: no spoilers). */
+export const OfferSummary = z.strictObject({
+  company: z.string(),
+  product: z.string(),
+  stack: z.array(z.string()),
+  seniority: z.string(),
+  domain: z.string(),
+  language: GeneratorLanguage,
+});
+export type OfferSummary = z.infer<typeof OfferSummary>;
+
+/** Calibration heuristics (SPEC §3 targets). Only counts + flags. */
+export const Calibration = z.strictObject({
+  files: z.number().int(),
+  loc: z.number().int(),
+  filesInRange: z.boolean(),
+  locInRange: z.boolean(),
+  /** 2–4 bugs of at least 2 different kinds (count deliberately not exposed). */
+  bugsOk: z.boolean(),
+  featureOk: z.boolean(),
+});
+export type Calibration = z.infer<typeof Calibration>;
+
+export const ValidationCheck = z.strictObject({ name: z.string(), ok: z.boolean() });
+
+export const GenerateEvent = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('step'),
+    at: z.string(),
+    step: GenerateStep,
+    status: GenerateStepStatus,
+    /** Generator-authored, spoiler-free text (never model output). */
+    message: z.string().optional(),
+    round: z.number().int().optional(),
+  }),
+  z.strictObject({ type: z.literal('offer'), at: z.string(), offer: OfferSummary }),
+  z.strictObject({
+    type: z.literal('validation'),
+    at: z.string(),
+    round: z.number().int(),
+    maxRounds: z.number().int(),
+    valid: z.boolean(),
+    checks: z.array(ValidationCheck),
+    calibration: Calibration,
+  }),
+  z.strictObject({
+    type: z.literal('done'),
+    at: z.string(),
+    valid: z.boolean(),
+    rounds: z.number().int(),
+    /** Set when the problem was saved under data/problems/<id>. */
+    problemId: ProblemId.optional(),
+    title: z.string(),
+    language: GeneratorLanguage,
+  }),
+  z.strictObject({ type: z.literal('error'), at: z.string(), message: z.string() }),
+]);
+export type GenerateEvent = z.infer<typeof GenerateEvent>;
+
+export const GenerateJobStatus = z.enum(['running', 'done', 'failed', 'cancelled']);
+export type GenerateJobStatus = z.infer<typeof GenerateJobStatus>;
+
+export const GenerateJobId = z.string().regex(/^[a-f0-9]{16}$/, 'invalid job id');
+
+/** `POST /api/generate` response, `GET /api/generate/jobs/:id` */
+export const GenerateJob = z.strictObject({
+  id: GenerateJobId,
+  status: GenerateJobStatus,
+  createdAt: z.string(),
+  events: z.array(GenerateEvent),
+});
+export type GenerateJob = z.infer<typeof GenerateJob>;
+
+export const GenerateJobResponse = z.strictObject({ job: GenerateJob });
+export type GenerateJobResponse = z.infer<typeof GenerateJobResponse>;

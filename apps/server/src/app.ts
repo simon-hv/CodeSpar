@@ -1,6 +1,9 @@
 import websocket from '@fastify/websocket';
 import { HealthResponse } from '@mock-coding/shared';
 import Fastify, { type FastifyServerOptions } from 'fastify';
+import { GeneratorJobs } from './generator/jobs.js';
+import { generatorRoutes } from './generator/routes.js';
+import { prepareFromRequest } from './generator/setup.js';
 import type { ProblemRoot } from './problems/loader.js';
 import { problemRoutes } from './problems/routes.js';
 import { agentRoutes } from './agent/routes.js';
@@ -25,6 +28,7 @@ export interface AppOptions {
   problemRoots?: ProblemRoot[];
   /** Session manager options (data dir, container backend, TTLs). */
   sessions?: Omit<SessionManagerOptions, 'problemRoots'>;
+<<<<<<< HEAD
   /** Inject a provider (tests); defaults to reading `data/settings.json`. */
   agent?: { createProvider?: AgentServiceOptions['createProvider'] };
   /** Coach (SPEC §7): provider override and observer cadence (tests). */
@@ -32,6 +36,8 @@ export interface AppOptions {
     createProvider?: CoachServiceOptions['createProvider'];
     observer?: CoachServiceOptions['observer'];
   };
+  /** Problem generator jobs (tests inject a fake pipeline). */
+  generatorJobs?: GeneratorJobs;
 }
 
 /** Builds the Fastify app without listening, so tests can use `inject`. */
@@ -72,6 +78,15 @@ export async function buildApp(opts: FastifyServerOptions = {}, appOpts: AppOpti
     dataDir: manager.dataDir,
     createProvider: appOpts.agent?.createProvider,
   });
+
+  const generatorJobs =
+    appOpts.generatorJobs ??
+    new GeneratorJobs({
+      prepare: (req) => prepareFromRequest(req),
+      log: { error: (obj, msg) => app.log.error(obj, msg) },
+    });
+  app.addHook('onClose', async () => generatorJobs.close());
+  await app.register(generatorRoutes, { jobs: generatorJobs });
 
   app.get('/api/health', async (): Promise<HealthResponse> => {
     return HealthResponse.parse({

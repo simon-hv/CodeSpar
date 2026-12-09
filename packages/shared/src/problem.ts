@@ -55,6 +55,8 @@ export type ProblemCommands = z.infer<typeof ProblemCommands>;
 
 export const ProblemBug = z.object({
   id: z.string().min(1),
+  /** Bug category (logic, async, edge-case, api-assumption, data…); used for calibration. */
+  kind: z.string().min(1).optional(),
   location: z.string().min(1),
   symptom: z.string().min(1),
   /** Escalating hint ladder, least revealing first. */
