@@ -116,6 +116,18 @@ export const SessionEventBody = z.discriminatedUnion('type', [
     source: z.enum(['model', 'fallback']).optional(),
     blocked: z.boolean().optional(),
   }),
+
+  // ---- end-of-session debrief (SPEC §7) ----
+  /** Server-side grading run: hidden tests are copied in only for this and removed right after. */
+  z.object({
+    type: z.literal('debrief_tests_run'),
+    phase: z.enum(['visible', 'graded']),
+    command: text,
+    exitCode: z.number().int().nullable(),
+    durationMs: z.number().int(),
+    passed: z.boolean(),
+    timedOut: z.boolean().optional(),
+  }),
 ]);
 export type SessionEventBody = z.infer<typeof SessionEventBody>;
 export type SessionEventType = SessionEventBody['type'];

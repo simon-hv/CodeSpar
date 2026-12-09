@@ -34,7 +34,17 @@ export function HomePage() {
     <div className="flex h-full flex-col">
       <TopBar title="Pick a problem" />
       <main className="flex-1 overflow-auto">
-        <div className="mx-auto max-w-5xl space-y-8 px-8 py-8">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-8 pt-6">
+          <h1 className="text-lg font-semibold text-white">Interview practice</h1>
+          <button
+            type="button"
+            onClick={() => navigate('/history')}
+            className="rounded border border-ide-border px-3 py-1 text-xs text-white hover:brightness-125"
+          >
+            Sessions history →
+          </button>
+        </div>
+        <div className="mx-auto max-w-5xl space-y-8 px-8 py-6">
           {running.length > 0 && (
             <section aria-labelledby="running-heading">
               <h2 id="running-heading" className="mb-3 text-sm font-semibold text-white">
@@ -126,6 +136,20 @@ function SessionList({ sessions, action }: { sessions: SessionInfo[]; action?: s
             {new Date(s.createdAt).toLocaleString()}
             {s.endReason ? ` · ended (${s.endReason})` : ''}
           </span>
+          {s.debrief?.available && s.debrief.overallScore !== undefined && (
+            <span className="rounded bg-green-900 px-2 py-0.5 text-xs font-semibold text-green-200">
+              {s.debrief.overallScore}/5
+            </span>
+          )}
+          {s.debrief?.available && (
+            <button
+              type="button"
+              onClick={() => navigate(`/report/${s.id}`)}
+              className="rounded bg-ide-border px-2 py-0.5 text-xs text-white hover:brightness-125"
+            >
+              Report
+            </button>
+          )}
           {action && (
             <button
               type="button"

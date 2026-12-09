@@ -5,11 +5,14 @@ import {
   AgentSettingsView,
   CoachHistoryResponse,
   CoachReply,
+  DebriefReport,
   FileContentResponse,
   FileTreeResponse,
   FileWriteResponse,
   ProblemDetailResponse,
   ProblemListResponse,
+  PublicDebriefReport,
+  ReportQuery,
   RunStreamMessage,
   SessionListResponse,
   SessionResponse,
@@ -65,6 +68,13 @@ export const api = {
     }),
   endSession: (id: string) =>
     request(SessionResponse, `/api/sessions/${enc(id)}/end`, { method: 'POST' }),
+  /** SPEC §7 public debrief (no hidden ids, acceptance, solution or notes). */
+  report: (id: string) => request(PublicDebriefReport, `/api/sessions/${enc(id)}/report`),
+  /** Full debrief incl. the reference solution and interviewer notes (sanctioned reveal). */
+  reportWithSolution: (id: string) =>
+    request(DebriefReport, `/api/sessions/${enc(id)}/report?reveal=1`),
+  /** Parses the `?reveal=0|1` query (shared with the server route). */
+  reportQuery: ReportQuery,
   /** Settings view: the API key is masked (or absent) — never the raw value. */
   settings: () => request(AgentSettingsView, '/api/settings'),
   saveSettings: (input: AgentSettingsUpdate) =>

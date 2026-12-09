@@ -231,6 +231,8 @@ export function compactEvent(event: SessionEvent): string {
       return `${time} coach_hint level=${event.level ?? '?'} source=${
         event.source ?? '?'
       }${event.blocked ? ' (blocked)' : ''}`;
+    case 'debrief_tests_run':
+      return `${time} debrief_tests ${event.phase} exit ${event.exitCode ?? '?'} in ${event.durationMs}ms`;
     case 'session_start':
       return `${time} session_start`;
     case 'session_end':

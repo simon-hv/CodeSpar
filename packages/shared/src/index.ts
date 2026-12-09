@@ -1,5 +1,7 @@
+export * from './axes.js';
 export * from './agent.js';
 export * from './coach.js';
+export * from './debrief.js';
 export * from './events.js';
 export * from './generate.js';
 export * from './health.js';

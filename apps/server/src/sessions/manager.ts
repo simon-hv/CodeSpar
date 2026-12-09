@@ -4,7 +4,10 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import {
   SessionId,
+  debriefSummary,
+  DebriefSummary,
   toPublicProblem,
+  type DebriefReport,
   type RunCommandName,
   type RunStreamMessage,
   type SessionEndReason,
@@ -60,6 +63,10 @@ export interface SessionManagerOptions {
   idleTtlMs?: number;
   /** How often idle sessions are swept. Default 60 s. */
   sweepIntervalMs?: number;
+  /** Hard override for the per-session duration timer (tests). Defaults to the manifest. */
+  sessionTimerMs?: number;
+  /** SPEC §7 debrief: runs before the container is stopped on End/timer. */
+  debrief?: DebriefRunner;
   /** Per-command timeouts for Run/Test. */
   runTimeoutMs?: Partial<Record<RunCommandName, number>>;
   maxTerminals?: number;
@@ -76,6 +83,8 @@ const SessionMeta = z.object({
   status: z.enum(['starting', 'running', 'ended']),
   endedAt: z.string().optional(),
   endReason: z.enum(['user', 'idle', 'timer', 'server_restart', 'error']).optional(),
+  /** SPEC §7 debrief summary, set once report.json has been written. */
+  debrief: DebriefSummary.optional(),
 });
 type SessionMeta = z.infer<typeof SessionMeta>;
 
@@ -91,11 +100,28 @@ interface Session {
   listeners: Set<(msg: SessionWsMessage) => void>;
   terminals: Set<() => void>;
   runs: Map<string, () => Promise<void>>;
+  /** Fires when the candidate's time is up; ends the session with reason 'timer'. */
+  timer: NodeJS.Timeout | undefined;
   /** path → expiry: recent writes through the file API (not re-logged as external changes). */
   apiWrites: Map<string, number>;
 }
 
 const DEFAULT_RUN_TIMEOUT: Record<RunCommandName, number> = { test: 10 * 60_000, run: 30 * 60_000 };
+
+export interface CapturedRun {
+  exitCode: number | null;
+  durationMs: number;
+  /** ANSI-stripped output tail, at most `maxOutput` chars. */
+  output: string;
+  truncated: boolean;
+  timedOut: boolean;
+  error?: string;
+}
+
+/** Server-side debrief runner (SPEC §7): produces the report before the container stops. */
+export interface DebriefRunner {
+  run(sessionId: string, endReason: SessionEndReason): Promise<DebriefReport>;
+}
 
 export class SessionManager {
   readonly dataDir: string;
@@ -107,7 +133,11 @@ export class SessionManager {
   private readonly idleTtlMs: number;
   private readonly runTimeoutMs: Record<RunCommandName, number>;
   private readonly maxTerminals: number;
+  private debrief?: DebriefRunner;
+  private readonly sessionTimerMs?: number;
   private readonly sessions = new Map<string, Session>();
+  /** End requests in flight (timer + End click must not run the debrief twice). */
+  private readonly ending = new Map<string, Promise<SessionInfo>>();
   private readonly sweepTimer: NodeJS.Timeout;
   private readonly log: NonNullable<SessionManagerOptions['log']>;
 
@@ -122,6 +152,8 @@ export class SessionManager {
     this.idleTtlMs = opts.idleTtlMs ?? Number(process.env.SESSION_IDLE_TTL_MS ?? 30 * 60_000);
     this.runTimeoutMs = { ...DEFAULT_RUN_TIMEOUT, ...opts.runTimeoutMs };
     this.maxTerminals = opts.maxTerminals ?? 4;
+    this.debrief = opts.debrief;
+    this.sessionTimerMs = opts.sessionTimerMs;
     this.log = opts.log ?? { warn: () => undefined, info: () => undefined };
     this.sweepTimer = setInterval(() => void this.sweepIdle(), opts.sweepIntervalMs ?? 60_000);
     this.sweepTimer.unref();
@@ -175,6 +207,7 @@ export class SessionManager {
         terminals: new Set(),
         runs: new Map(),
         apiWrites: new Map(),
+        timer: undefined,
       };
       session.watcher = new WorkspaceWatcher(workspaceDir, (c) =>
         this.onWorkspaceChange(session, c),
@@ -182,6 +215,14 @@ export class SessionManager {
       const { entries } = await listWorkspace(workspaceDir);
       session.watcher.start(entries.map((e) => e.path));
       this.sessions.set(id, session);
+      // The candidate's time is over: end (with debrief) even if they never click End.
+      session.timer = setTimeout(
+        () => {
+          void this.end(id, 'timer').catch(() => undefined);
+        },
+        this.sessionTimerMs ?? problem.manifest.duration_minutes * 60_000,
+      );
+      session.timer.unref();
       await session.log.append({ type: 'session_start', problemId, image });
       return this.toInfo(meta, problem);
     } catch (err) {
@@ -191,23 +232,69 @@ export class SessionManager {
     }
   }
 
-  async end(id: string, reason: SessionEndReason): Promise<SessionInfo> {
+  async end(
+    id: string,
+    reason: SessionEndReason,
+    opts: { debrief?: boolean } = {},
+  ): Promise<SessionInfo> {
+    const inflight = this.ending.get(id);
+    if (inflight) return inflight;
+    const run = this.endOnce(id, reason, opts);
+    this.ending.set(id, run);
+    try {
+      return await run;
+    } finally {
+      this.ending.delete(id);
+    }
+  }
+
+  private async endOnce(
+    id: string,
+    reason: SessionEndReason,
+    opts: { debrief?: boolean },
+  ): Promise<SessionInfo> {
     const session = this.sessions.get(id);
     if (!session) {
       const info = await this.info(id);
       if (info.status === 'ended') return info;
       throw new SessionError('session not found', 404);
     }
-    this.sessions.delete(id);
+    if (session.meta.status === 'ended') return this.toInfo(session.meta, session.problem);
+
+    if (session.timer) clearTimeout(session.timer);
     session.watcher.close();
     for (const close of session.terminals) close();
     await Promise.all([...session.runs.values()].map((cancel) => cancel().catch(() => undefined)));
+
+    // SPEC §7: grade + debrief while the container is still running, persist report.json, and
+    // only then stop the container. A coach/provider failure must not block the end: it lands
+    // in an explicit "unavailable" report.
+    let debrief: DebriefSummary | undefined;
+    if (opts.debrief !== false && (reason === 'user' || reason === 'timer') && this.debrief) {
+      try {
+        const report = await this.debrief.run(id, reason);
+        debrief = debriefSummary(report);
+        this.log.info({ sessionId: id, status: report.status }, 'debrief written');
+      } catch (err) {
+        this.log.warn({ err, sessionId: id, reason }, 'debrief failed');
+        debrief = {
+          available: false,
+          generatedAt: new Date().toISOString(),
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+      session.meta.debrief = debrief;
+      await this.saveMeta(session.dir, session.meta);
+    }
+
+    this.sessions.delete(id);
     await this.backend.remove(session.containerId).catch((err: unknown) => {
       this.log.warn({ err, sessionId: id }, 'failed to remove session container');
     });
     session.meta.status = 'ended';
     session.meta.endedAt = new Date().toISOString();
     session.meta.endReason = reason;
+    if (debrief) session.meta.debrief = debrief;
     await session.log.append({ type: 'session_end', reason });
     await this.saveMeta(session.dir, session.meta);
     for (const listener of session.listeners) listener({ type: 'session_ended', reason });
@@ -293,9 +380,71 @@ export class SessionManager {
     return this.live(id).workspaceDir;
   }
 
+  /**
+   * Runs a manifest command to completion without streaming it to the browser or logging a run
+   * event. Used by the end-of-session debrief to grade the workspace (visible, then hidden).
+   */
+  async execCaptured(
+    id: string,
+    commandLine: string,
+    opts: { timeoutMs?: number; maxOutput?: number } = {},
+  ): Promise<CapturedRun> {
+    const session = this.live(id);
+    const max = opts.maxOutput ?? 20_000;
+    const tail = new TailBuffer(max * 2);
+    const started = Date.now();
+    const runId = newRunId();
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void this.backend.killRun(session.containerId, runId);
+    }, opts.timeoutMs ?? this.runTimeoutMs.test);
+    let timedOut = false;
+    let exitCode: number | null = null;
+    let error: string | undefined;
+    try {
+      const handle = await this.backend.execStream(
+        session.containerId,
+        runWrapper(runId),
+        [`MC_CMD=${commandLine}`, 'CI=1', 'HOME=/tmp'],
+        (data) => {
+          session.lastActivity = Date.now();
+          tail.push(data);
+        },
+      );
+      exitCode = await handle.done;
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      clearTimeout(timer);
+    }
+    const raw = tail.value();
+    return {
+      exitCode,
+      durationMs: Date.now() - started,
+      output: outputTail(raw, max),
+      truncated: raw.length > max,
+      timedOut,
+      ...(error ? { error } : {}),
+    };
+  }
+
   /** Server-side only: the loaded problem (hidden data!) of a session. */
   problemOf(id: string): LoadedProblem {
     return this.live(id).problem;
+  }
+
+  /** Server-side only: the loaded problem of an ended session (for reports/reveal). */
+  async problemById(id: string): Promise<LoadedProblem> {
+    const meta = await this.readMeta(path.join(this.sessionsDir, id));
+    if (!meta) throw new SessionError('session not found', 404);
+    const problem = (await loadProblems(this.roots)).problems.get(meta.problemId);
+    if (!problem) throw new SessionError('problem not found', 404);
+    return problem;
+  }
+
+  /** Attaches the debrief runner (app wiring: the service needs the manager and vice versa). */
+  setDebrief(runner: DebriefRunner): void {
+    this.debrief = runner;
   }
 
   /** Server-side only: ids of live sessions (for the coach observer). */
@@ -570,6 +719,7 @@ export class SessionManager {
       createdAt: meta.createdAt,
       ...(meta.endedAt ? { endedAt: meta.endedAt } : {}),
       ...(meta.endReason ? { endReason: meta.endReason } : {}),
+      ...(meta.debrief ? { debrief: meta.debrief } : {}),
       ...(problem ? { problem: toPublicProblem(problem.manifest, problem.source) } : {}),
     };
   }

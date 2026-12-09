@@ -559,15 +559,33 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
         <Dialog
           title="Session ended"
           actions={
-            <button type="button" className={dialogButton.primary} onClick={() => navigate('/')}>
-              Back to problems
-            </button>
+            <>
+              {initial.debrief?.available && (
+                <button
+                  type="button"
+                  className={dialogButton.primary}
+                  onClick={() => navigate(`/report/${sessionId}`)}
+                >
+                  View debrief
+                </button>
+              )}
+              <button type="button" className={dialogButton.neutral} onClick={() => navigate('/')}>
+                Back to problems
+              </button>
+            </>
           }
         >
           <p>{END_REASON_TEXT[ended.reason]}</p>
-          <p className="mt-2 text-ide-muted">
-            The debrief will appear here once the coach is available.
-          </p>
+          {initial.debrief?.available ? (
+            <p className="mt-2 text-ide-text">
+              The coach produced a debrief with the rubric scores — open it for the full report, or
+              reveal the reference solution behind the “Show solution” toggle.
+            </p>
+          ) : (
+            <p className="mt-2 text-ide-muted">
+              No debrief was produced for this session (the coach may be unavailable).
+            </p>
+          )}
         </Dialog>
       )}
     </div>

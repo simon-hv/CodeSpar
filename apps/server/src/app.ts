@@ -9,6 +9,8 @@ import { problemRoutes } from './problems/routes.js';
 import { agentRoutes } from './agent/routes.js';
 import type { AgentServiceOptions } from './agent/service.js';
 import { CoachService, coachRoutes, type CoachServiceOptions } from './coach/index.js';
+import { DebriefService } from './debrief/service.js';
+import { debriefRoutes } from './debrief/routes.js';
 import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
 import { sessionRoutes } from './sessions/routes.js';
 
@@ -37,6 +39,12 @@ export interface AppOptions {
   };
   /** Problem generator jobs (tests inject a fake pipeline). */
   generatorJobs?: GeneratorJobs;
+  /** SPEC §7 debrief tuning (provider/timings). */
+  debrief?: {
+    timeoutMs?: number;
+    maxRepairs?: number;
+    gradingTimeoutMs?: number;
+  };
 }
 
 /** Builds the Fastify app without listening, so tests can use `inject`. */
@@ -77,6 +85,23 @@ export async function buildApp(opts: FastifyServerOptions = {}, appOpts: AppOpti
     dataDir: manager.dataDir,
     createProvider: appOpts.agent?.createProvider,
   });
+
+  // SPEC §7 debrief: grades + writes report.json before the session container is stopped.
+  const debrief = new DebriefService({
+    manager,
+    dataDir: manager.dataDir,
+    createProvider: appOpts.coach?.createProvider,
+    timeoutMs: appOpts.debrief?.timeoutMs,
+    maxRepairs: appOpts.debrief?.maxRepairs,
+    gradingTimeoutMs: appOpts.debrief?.gradingTimeoutMs,
+    logger: {
+      warn: (obj, msg) => app.log.warn(obj, msg),
+      info: (obj, msg) => app.log.info(obj, msg),
+      error: (obj, msg) => app.log.error(obj, msg),
+    },
+  });
+  manager.setDebrief(debrief);
+  await app.register(debriefRoutes, { service: debrief });
 
   const generatorJobs =
     appOpts.generatorJobs ??

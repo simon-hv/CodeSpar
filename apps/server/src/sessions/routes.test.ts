@@ -30,6 +30,18 @@ beforeAll(async () => {
     {
       problemRoots: [{ dir: path.join(tmp, 'problems'), source: 'seed' }],
       sessions: { dataDir, backend },
+      // The end-of-session debrief runs on End; use an instant fake coach so the sessions API
+      // tests stay fast and independent of any configured model.
+      coach: {
+        createProvider: () => ({
+          id: 'api-key',
+          async stream() {
+            return 'not a debrief';
+          },
+        }),
+        observer: { everyNEvents: 1e9, everyMMinutes: 1e9, pollIntervalMs: 1e9 },
+      },
+      debrief: { maxRepairs: 0, timeoutMs: 5_000, gradingTimeoutMs: 5_000 },
     },
   );
   await app.ready();

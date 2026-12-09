@@ -42,10 +42,7 @@ export function TopBar({
         {title}
       </h1>
       <div className="flex-1" />
-      <a
-        href="/generate"
-        className="text-xs text-ide-muted hover:text-ide-text hover:underline"
-      >
+      <a href="/generate" className="text-xs text-ide-muted hover:text-ide-text hover:underline">
         Generate problem
       </a>
       {timer}

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ProblemId, PublicProblem } from './problem.js';
+import { DebriefSummary } from './axes.js';
 
 /**
  * Session runner API (SPEC §4): sessions, workspace file API, Run/Test streaming, session and
@@ -28,6 +29,8 @@ export const SessionInfo = z.strictObject({
   createdAt: z.string(),
   endedAt: z.string().optional(),
   endReason: SessionEndReason.optional(),
+  /** SPEC §7 debrief summary, once the session ended and a report exists (public scores). */
+  debrief: DebriefSummary.optional(),
   problem: PublicProblem.optional(),
 });
 export type SessionInfo = z.infer<typeof SessionInfo>;
