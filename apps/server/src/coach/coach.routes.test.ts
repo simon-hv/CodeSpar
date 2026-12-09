@@ -166,10 +166,11 @@ describe('coach (SPEC §7) with a fake provider', () => {
     const reply = CoachReply.parse(res.json());
     expect(reply.hint).toBe('Start by running the failing test and reading the exact error.');
     expect(reply.level).toBe(0);
-    expect(reply.topic).toBe('off-by-one-pagination');
-    expect(reply.bugId).toBe('off-by-one-pagination');
     expect(reply.source).toBe('model');
     expect(reply.blocked).toBe(false);
+    // No hidden bug id / topic key on the wire (escalation state stays server-side).
+    expect('topic' in reply).toBe(false);
+    expect('bugId' in reply).toBe(false);
 
     // The authorized rung is in the prompt; later rungs are not.
     expect(prompts).toHaveLength(1);
@@ -178,6 +179,9 @@ describe('coach (SPEC §7) with a fake provider', () => {
     // Hidden data is part of the coach's input, server-side.
     expect(prompts[0]).toContain('INTERVIEWER NOTES');
     expect(prompts[0]).toContain('The pagination bug is a slice end off-by-one');
+    // But hidden ids never reach the model either: the prompt uses index/location only.
+    expect(prompts[0]).not.toContain('off-by-one-pagination');
+    expect(prompts[0]).not.toContain('idempotency-race');
 
     const events = await readEvents(sessionDir(id));
     const requested = events.find((event) => event.type === 'coach_hint_requested');
@@ -195,16 +199,61 @@ describe('coach (SPEC §7) with a fake provider', () => {
       blocked: false,
     });
 
-    const history = CoachHistoryResponse.parse(
-      (await app.inject({ method: 'GET', url: `/api/sessions/${id}/coach/history` })).json(),
-    );
-    expect(history.entries).toHaveLength(1);
-    expect(history.entries[0]).toMatchObject({
-      question: 'the last page drops an entry',
-      hint: reply.hint,
-      level: 0,
-      topic: 'off-by-one-pagination',
+    const historyRes = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${id}/coach/history`,
     });
+    const history = CoachHistoryResponse.parse(historyRes.json());
+    expect(history.entries).toHaveLength(1);
+    expect(history.entries).toEqual([
+      expect.objectContaining({
+        question: 'the last page drops an entry',
+        hint: reply.hint,
+        level: 0,
+      }),
+    ]);
+    expect(history.entries.some((entry) => 'topic' in entry || 'bugId' in entry)).toBe(false);
+    expect(historyRes.body).not.toContain('off-by-one-pagination');
+  });
+
+  it('never leaks hidden manifest data in the reply or history', async () => {
+    const id = await createSession();
+    // Names the hidden bug id, quotes a later rung and an interviewer note.
+    replies.push(
+      'The bug off-by-one-pagination is a slice end off-by-one. ' +
+        'The pagination tests only fail on the last page. ' +
+        'The pagination bug is a slice end off-by-one.',
+    );
+    replies.push('Look at what happens at the boundaries of the list.');
+    const res = await postCoach(id, 'the last page drops an entry');
+    expect(res.statusCode).toBe(200);
+
+    // The offending reply was regenerated; the safe one is what the browser sees.
+    expect(res.body).not.toContain('off-by-one-pagination');
+    expect(res.body).not.toContain('The pagination tests only fail on the last page.');
+    expect(res.body).not.toContain('The pagination bug is a slice end off-by-one');
+    const reply = CoachReply.parse(res.json());
+    expect(reply.hint).toBe('Look at what happens at the boundaries of the list.');
+    expect('bugId' in reply).toBe(false);
+    expect('topic' in reply).toBe(false);
+    expect(prompts).toHaveLength(2); // rejected once, then repaired
+
+    const historyRes = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${id}/coach/history`,
+    });
+    expect(historyRes.statusCode).toBe(200);
+    expect(historyRes.body).not.toContain('off-by-one-pagination');
+    expect(historyRes.body).not.toContain('slice end off-by-one');
+    const history = CoachHistoryResponse.parse(historyRes.json());
+    expect(history.entries).toHaveLength(1);
+    expect(history.entries).toEqual([
+      expect.objectContaining({
+        hint: 'Look at what happens at the boundaries of the list.',
+        level: 0,
+      }),
+    ]);
+    expect(history.entries.some((entry) => 'topic' in entry || 'bugId' in entry)).toBe(false);
   });
 
   it('escalates the ladder on repeated asks about the same bug and caps at the last rung', async () => {
@@ -270,9 +319,9 @@ describe('coach (SPEC §7) with a fake provider', () => {
     const res = await postCoach(id);
     expect(res.statusCode).toBe(200);
     const reply = CoachReply.parse(res.json());
-    expect(reply.topic).toBe('general');
+    expect('topic' in reply).toBe(false);
+    expect('bugId' in reply).toBe(false);
     expect(reply.level).toBe(0);
-    expect(reply.bugId).toBeUndefined();
     expect(prompts[0]).toContain('pressed the coach button with no question');
   });
 
@@ -283,17 +332,19 @@ describe('coach (SPEC §7) with a fake provider', () => {
     await postCoach(id, 'the last page drops an entry');
     await postCoach(id, 'the idempotency race charges twice');
 
-    const history = CoachHistoryResponse.parse(
-      (await app.inject({ method: 'GET', url: `/api/sessions/${id}/coach/history` })).json(),
-    );
+    const historyRes = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${id}/coach/history`,
+    });
+    const history = CoachHistoryResponse.parse(historyRes.json());
     expect(history.entries.map((entry) => entry.question)).toEqual([
       'the last page drops an entry',
       'the idempotency race charges twice',
     ]);
-    expect(history.entries.map((entry) => entry.topic)).toEqual([
-      'off-by-one-pagination',
-      'idempotency-race',
-    ]);
+    // The hidden bug ids stay server-side: they are not in the history the browser reads.
+    expect(historyRes.body).not.toContain('off-by-one-pagination');
+    expect(historyRes.body).not.toContain('idempotency-race');
+    expect(history.entries.some((entry) => 'topic' in entry || 'bugId' in entry)).toBe(false);
   });
 
   it('returns 409 when the configured provider has no API key, and 404/400 elsewhere', async () => {
@@ -366,5 +417,40 @@ describe('guard fixtures', () => {
       reason: 'solution_line',
     });
     expect(guardReply('fine, run the test first', SOLUTION_PATCH)).toEqual({ ok: true });
+  });
+
+  it('blocks hidden bug ids and unauthorized rungs or interviewer notes', () => {
+    const forbiddenLines = [
+      'The pagination tests only fail on the last page.',
+      'The pagination bug is a slice end off-by-one.',
+      'Good candidates reproduce first.',
+    ];
+    const options = {
+      hiddenIds: ['off-by-one-pagination', 'idempotency-race'],
+      forbiddenLines,
+    };
+
+    // Naming the hidden bug (or another bug) is a leak, even without code.
+    expect(
+      guardReply(
+        'The bug off-by-one-pagination is a slice end off-by-one.',
+        SOLUTION_PATCH,
+        options,
+      ),
+    ).toEqual({ ok: false, reason: 'hidden_id' });
+    expect(
+      guardReply('The idempotency-race may also be involved.', SOLUTION_PATCH, options),
+    ).toEqual({ ok: false, reason: 'hidden_id' });
+
+    // Later rungs and interviewer notes are forbidden; the authorized rung is not.
+    expect(
+      guardReply('The pagination tests only fail on the last page.', SOLUTION_PATCH, options),
+    ).toEqual({ ok: false, reason: 'forbidden_text' });
+    expect(
+      guardReply('The pagination bug is a slice end off-by-one.', SOLUTION_PATCH, options),
+    ).toEqual({ ok: false, reason: 'forbidden_text' });
+    expect(
+      guardReply('Look at what happens at the boundaries of the list.', SOLUTION_PATCH, options),
+    ).toEqual({ ok: true });
   });
 });

@@ -42,8 +42,6 @@ export function CoachView({ sessionId, live }: CoachViewProps) {
             question: question?.trim() || undefined,
             hint: result.hint,
             level: result.level,
-            topic: result.topic,
-            bugId: result.bugId,
             blocked: result.blocked,
             source: result.source,
           },
@@ -85,9 +83,6 @@ export function CoachView({ sessionId, live }: CoachViewProps) {
               <span className="rounded bg-ide-bar px-1.5 py-0.5 font-mono text-ide-text">
                 L{entry.level === undefined ? '?' : entry.level + 1}
               </span>
-              {entry.topic && (
-                <span className="truncate font-mono text-ide-muted">{entry.topic}</span>
-              )}
               {entry.source === 'fallback' && <span className="text-amber-400">fallback</span>}
               <span className="ml-auto text-ide-muted">
                 {new Date(entry.ts).toLocaleTimeString()}

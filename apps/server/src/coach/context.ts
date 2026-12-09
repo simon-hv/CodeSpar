@@ -227,7 +227,8 @@ export function compactEvent(event: SessionEvent): string {
     case 'coach_hint_requested':
       return `${time} coach_requested ${event.question ? JSON.stringify(clip(event.question, 300)) : '(general)'}`;
     case 'coach_hint_given':
-      return `${time} coach_hint level=${event.level ?? '?'} topic=${event.topic ?? '?'} source=${
+      // No topic/bugId here: the coach prompt must not see hidden escalation keys.
+      return `${time} coach_hint level=${event.level ?? '?'} source=${
         event.source ?? '?'
       }${event.blocked ? ' (blocked)' : ''}`;
     case 'session_start':

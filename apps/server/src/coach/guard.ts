@@ -7,11 +7,18 @@
  * fails.
  */
 
-export type GuardReason = 'code_block' | 'patch' | 'solution_line';
+export type GuardReason = 'code_block' | 'patch' | 'solution_line' | 'hidden_id' | 'forbidden_text';
 
 export interface GuardVerdict {
   ok: boolean;
   reason?: GuardReason;
+}
+
+export interface GuardOptions {
+  /** Hidden bug ids that must never appear in a reply (any bug, not only the target one). */
+  hiddenIds?: string[];
+  /** Hint rungs the candidate is not authorized for and interviewer-note text. */
+  forbiddenLines?: string[];
 }
 
 /** Any fenced code block (``` or ~~~), including the closing fence. */
@@ -48,25 +55,53 @@ export function extractFixLines(solutionPatch: string): string[] {
   return [...lines];
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /**
  * Returns `{ ok: true }` for a safe reply, otherwise the reason it must be regenerated.
- * Checks run cheapest-first: fences, patch markers, then fix lines.
+ * Checks run cheapest-first: fences, patch markers, fix lines, hidden bug ids, then the
+ * unauthorized rungs and interviewer notes.
  */
-export function guardReply(text: string, solutionPatch: string): GuardVerdict {
+export function guardReply(
+  text: string,
+  solutionPatch: string,
+  options: GuardOptions = {},
+): GuardVerdict {
   if (FENCE.test(text)) return { ok: false, reason: 'code_block' };
   if (PATCH_MARKERS.some((re) => re.test(text))) return { ok: false, reason: 'patch' };
 
   const fixLines = extractFixLines(solutionPatch);
-  if (fixLines.length === 0) return { ok: true };
-
-  for (const raw of text.split(/\r?\n/)) {
-    const line = normalizeLine(raw);
-    if (!line) continue;
-    for (const fix of fixLines) {
-      if (line === fix || (fix.length >= 8 && line.includes(fix))) {
-        return { ok: false, reason: 'solution_line' };
+  if (fixLines.length > 0) {
+    for (const raw of text.split(/\r?\n/)) {
+      const line = normalizeLine(raw);
+      if (!line) continue;
+      for (const fix of fixLines) {
+        if (line === fix || (fix.length >= 8 && line.includes(fix))) {
+          return { ok: false, reason: 'solution_line' };
+        }
       }
     }
   }
+
+  for (const id of options.hiddenIds ?? []) {
+    if (new RegExp(`\\b${escapeRegExp(id)}\\b`, 'i').test(text)) {
+      return { ok: false, reason: 'hidden_id' };
+    }
+  }
+
+  for (const forbidden of options.forbiddenLines ?? []) {
+    const needle = normalizeLine(forbidden);
+    if (needle.length < 8) continue;
+    for (const raw of text.split(/\r?\n/)) {
+      const line = normalizeLine(raw);
+      if (!line) continue;
+      if (line === needle || line.includes(needle)) {
+        return { ok: false, reason: 'forbidden_text' };
+      }
+    }
+  }
+
   return { ok: true };
 }

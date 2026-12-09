@@ -23,8 +23,6 @@ const reply = (over: Partial<CoachReply> = {}): CoachReply => ({
   ts: '2026-12-09T10:00:00.000Z',
   hint: 'Hint text',
   level: 0,
-  topic: 'off-by-one-pagination',
-  bugId: 'off-by-one-pagination',
   blocked: false,
   source: 'model',
   ...over,
@@ -34,7 +32,6 @@ const entry = (over: Partial<CoachHistoryEntry> = {}): CoachHistoryEntry => ({
   ts: '2026-12-09T10:00:00.000Z',
   hint: 'First hint.',
   level: 0,
-  topic: 'off-by-one-pagination',
   ...over,
 });
 
@@ -66,9 +63,7 @@ describe('CoachView', () => {
 
   it('asks a general hint when the question is empty', async () => {
     mocks.coachHistory.mockResolvedValue({ entries: [] });
-    mocks.coachReply.mockResolvedValue(
-      reply({ hint: 'A general nudge.', topic: 'general', bugId: undefined }),
-    );
+    mocks.coachReply.mockResolvedValue(reply({ hint: 'A general nudge.' }));
 
     renderWithClient(<CoachView sessionId="0123456789abcdef" live />);
     fireEvent.click(await screen.findByRole('button', { name: 'Ask coach' }));

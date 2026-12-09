@@ -16,8 +16,6 @@ export function coachHistory(events: SessionEvent[]): CoachHistoryEntry[] {
         question: questions.get(event.requestId),
         hint: event.hint,
         level: event.level,
-        topic: event.topic,
-        bugId: event.bugId,
         blocked: event.blocked,
         source: event.source,
       });

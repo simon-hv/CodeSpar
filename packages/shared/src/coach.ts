@@ -16,28 +16,25 @@ export type CoachRequest = z.infer<typeof CoachRequest>;
 export const CoachSource = z.enum(['model', 'fallback']);
 export type CoachSource = z.infer<typeof CoachSource>;
 
-/** The answer returned to the browser. `level` is the 0-based rung of the topic's ladder. */
+/** The answer returned to the browser. `level` is the 0-based rung of the topic's ladder.
+ *  The hidden bug id and the topic key are deliberately absent: they are escalation state
+ *  server-side and must never reach the browser (the public problem projection excludes bugs). */
 export const CoachReply = z.strictObject({
   ts: z.string(),
   hint: z.string().min(1).max(4000),
   level: z.number().int().min(0),
-  /** Bug id, workspace path, or 'general'. */
-  topic: z.string().min(1).max(200),
-  bugId: z.string().optional(),
   /** True when the model reply was rejected as a spoiler and a safe fallback was used. */
   blocked: z.boolean(),
   source: CoachSource,
 });
 export type CoachReply = z.infer<typeof CoachReply>;
 
-/** One hint in the Coach tab history (chronological). */
+/** One hint in the Coach tab history (chronological). No hidden manifest fields. */
 export const CoachHistoryEntry = z.strictObject({
   ts: z.string(),
   question: z.string().optional(),
   hint: z.string(),
   level: z.number().int().optional(),
-  topic: z.string().optional(),
-  bugId: z.string().optional(),
   blocked: z.boolean().optional(),
   source: CoachSource.optional(),
 });

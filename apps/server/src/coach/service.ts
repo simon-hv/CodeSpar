@@ -18,7 +18,8 @@ import {
   readInterviewerNotes,
   readSolutionPatch,
 } from './context.js';
-import { guardReply } from './guard.js';
+import { guardReply, type GuardOptions } from './guard.js';
+import { forbiddenCoachText } from './hidden.js';
 import { buildCoachSystemPrompt, buildCoachUserPrompt } from './prompts.js';
 import { createCoachProvider, type CoachProvider, type CoachProviderContext } from './provider.js';
 import { detectTopic } from './topic.js';
@@ -150,13 +151,17 @@ export class CoachService {
       : createCoachProvider(settings, ctx);
 
     const system = buildCoachSystemPrompt();
+    // The candidate is authorized for one rung only; the guard regenerates any reply that
+    // echoes a bug id, a later rung or interviewer notes (server-side, never sent back).
+    const forbidden: GuardOptions = forbiddenCoachText(problem.manifest, bug, level, notes);
+    const topicLabel = bug ? 'a bug in this problem' : detection.topic;
     const user = buildCoachUserPrompt({
       brief,
       notes,
       manifest: problem.manifest,
       bug,
       level,
-      topic: detection.topic,
+      topic: topicLabel,
       question: trimmed,
       previousHints,
       snapshot: buildProcessSnapshot(events, problem.manifest),
@@ -164,7 +169,7 @@ export class CoachService {
       diff,
     });
 
-    const answer = await this.generate(provider, system, user, solution);
+    const answer = await this.generate(provider, system, user, solution, forbidden);
     const source: CoachSource = answer.source;
     const ts = new Date().toISOString();
     await this.manager.logEvent(sessionId, {
@@ -186,8 +191,6 @@ export class CoachService {
       ts,
       hint: answer.text,
       level,
-      topic: detection.topic,
-      ...(bug ? { bugId: bug.id } : {}),
       blocked: answer.blocked,
       source,
     };
@@ -199,12 +202,13 @@ export class CoachService {
     system: string,
     user: string,
     solution: string,
+    forbidden: GuardOptions,
   ): Promise<{ text: string; source: CoachSource; blocked: boolean }> {
     const maxRepairs = this.opts.maxRepairs ?? 2;
     let prompt = user;
     for (let attempt = 0; attempt <= maxRepairs; attempt++) {
       const text = (await this.callProvider(provider, system, prompt)).trim();
-      const verdict = guardReply(text, solution);
+      const verdict = guardReply(text, solution, forbidden);
       if (verdict.ok) return { text, source: 'model', blocked: false };
       this.logger.warn(
         { reason: verdict.reason, attempt: attempt + 1 },
@@ -212,8 +216,10 @@ export class CoachService {
       );
       prompt =
         `${user}\n\nREPAIR: your previous reply was rejected because it contained code, a patch, ` +
-        'or a line from the solution. Rewrite the same hint as plain prose only — no code blocks, ' +
-        'no diff/patch markers, no lines from the fix. Keep the same level and add nothing else.';
+        'a solution line, a hidden bug id, or an unauthorized hint rung / interviewer note. ' +
+        'Rewrite the same hint as plain prose only — no code blocks, no diff/patch markers, ' +
+        'no hidden identifiers, nothing from later rungs or the notes. Keep the same level ' +
+        'and add nothing else.';
     }
     return { text: FALLBACK_HINT, source: 'fallback', blocked: true };
   }

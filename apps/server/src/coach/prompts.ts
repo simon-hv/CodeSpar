@@ -35,6 +35,8 @@ export function buildCoachSystemPrompt(): string {
     '  specific thing you may say; do not give the exact fix beyond it.',
     '- Stay within the authorized rung: do not add information from later rungs, hidden tests or',
     '  the rubric. Interviewer notes are for your judgment, not for reading out.',
+    '- Never mention bug ids, file paths that only exist in hidden data, or any other hidden',
+    '  identifier; refer to a bug by what the candidate asked about, if at all.',
     '- You may comment on process from the PROCESS SNAPSHOT (editing before reproducing, accepting',
     '  a diff in seconds, vague prompts to the agent, missing verification).',
     '- Be short: 2-4 sentences, one idea. If the question is vague, ask one clarifying question',
@@ -57,16 +59,16 @@ function bugSection(
     ];
   }
   const lines = [
-    `BUG: ${bug.id} — ${bug.location}`,
+    `BUG ${manifest.bugs.indexOf(bug) + 1} — ${bug.location}`,
     `AUTHORIZED HINT RUNG: ${level} (0-based; the candidate has already received ${previousHints} hint(s) on this topic; ladder has ${bug.hints.length} rung(s))`,
     `AUTHORIZED HINT (use this in your own words; do not use rungs ${level + 1}+ and do not reveal them): "${bug.hints[level] ?? ''}"`,
   ];
-  const others = manifest.bugs.filter((other) => other.id !== bug.id);
+  const others = manifest.bugs.filter((other) => other !== bug);
   if (others.length > 0) {
     lines.push(
       '',
-      'Other bugs (id — location; do not hint at them unless the candidate asks):',
-      ...others.map((other) => `- ${other.id} — ${other.location}`),
+      'Other bugs in this problem (location only; do not hint at them unless the candidate asks):',
+      ...others.map((other) => `- ${other.location}`),
     );
   }
   if (manifest.feature)
