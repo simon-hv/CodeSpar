@@ -218,11 +218,12 @@ describe('coach (SPEC §7) with a fake provider', () => {
 
   it('never leaks hidden manifest data in the reply or history', async () => {
     const id = await createSession();
-    // Names the hidden bug id, quotes a later rung and an interviewer note.
+    // Names the hidden bug id, quotes a later rung, an interviewer note and the fix line.
     replies.push(
       'The bug off-by-one-pagination is a slice end off-by-one. ' +
         'The pagination tests only fail on the last page. ' +
-        'The pagination bug is a slice end off-by-one.',
+        'The pagination bug is a slice end off-by-one. ' +
+        'The fix is end = start + size - 1.',
     );
     replies.push('Look at what happens at the boundaries of the list.');
     const res = await postCoach(id, 'the last page drops an entry');
@@ -232,6 +233,7 @@ describe('coach (SPEC §7) with a fake provider', () => {
     expect(res.body).not.toContain('off-by-one-pagination');
     expect(res.body).not.toContain('The pagination tests only fail on the last page.');
     expect(res.body).not.toContain('The pagination bug is a slice end off-by-one');
+    expect(res.body).not.toContain('end = start + size - 1');
     const reply = CoachReply.parse(res.json());
     expect(reply.hint).toBe('Look at what happens at the boundaries of the list.');
     expect('bugId' in reply).toBe(false);
@@ -245,6 +247,7 @@ describe('coach (SPEC §7) with a fake provider', () => {
     expect(historyRes.statusCode).toBe(200);
     expect(historyRes.body).not.toContain('off-by-one-pagination');
     expect(historyRes.body).not.toContain('slice end off-by-one');
+    expect(historyRes.body).not.toContain('end = start + size - 1');
     const history = CoachHistoryResponse.parse(historyRes.json());
     expect(history.entries).toHaveLength(1);
     expect(history.entries).toEqual([
