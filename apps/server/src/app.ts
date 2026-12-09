@@ -28,7 +28,6 @@ export interface AppOptions {
   problemRoots?: ProblemRoot[];
   /** Session manager options (data dir, container backend, TTLs). */
   sessions?: Omit<SessionManagerOptions, 'problemRoots'>;
-<<<<<<< HEAD
   /** Inject a provider (tests); defaults to reading `data/settings.json`. */
   agent?: { createProvider?: AgentServiceOptions['createProvider'] };
   /** Coach (SPEC §7): provider override and observer cadence (tests). */
