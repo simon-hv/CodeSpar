@@ -1,0 +1,265 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  AgentServerMessage,
+  type AgentClientMessage,
+  type AgentServerMessage as ClientMessage,
+} from '@mock-coding/shared';
+import { buildApp } from '../app.js';
+import { readEvents } from '../sessions/eventLog.js';
+import { CANARY, fakeBackend, writeSessionFixture } from '../sessions/testFixtures.js';
+import { saveSettings } from './settings.js';
+import { executeTool } from '../agent/tools.js';
+import type { AgentProvider, AgentTurnInput, AgentTurnResult } from '../agent/provider.js';
+
+let tmp: string;
+let dataDir: string;
+let problemsDir: string;
+let app: FastifyInstance;
+let port: number;
+let behavior: (input: AgentTurnInput) => Promise<void>;
+let captured: AgentTurnInput[];
+
+function proposeBehavior(newContent: string) {
+  return async (input: AgentTurnInput) => {
+    input.host.emit({ type: 'text', delta: 'Looking at the file.\n' });
+    const result = await executeTool(input.host, 'propose_edit', {
+      path: 'src/main.py',
+      content: newContent,
+    });
+    input.host.emit({ type: 'text', delta: ` ${result.text}\n` });
+  };
+}
+
+function scriptedProvider(): AgentProvider {
+  return {
+    id: 'api-key',
+    async streamTurn(input: AgentTurnInput): Promise<AgentTurnResult> {
+      captured.push(input);
+      await behavior(input);
+      return { text: 'turn finished', stopReason: 'end_turn' };
+    },
+  };
+}
+
+interface Connection {
+  messages: ClientMessage[];
+  send: (message: AgentClientMessage) => void;
+  close: () => void;
+}
+
+function connect(sessionId: string): Promise<Connection> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}/agent`);
+    const messages: ClientMessage[] = [];
+    const timer = setTimeout(() => reject(new Error('WebSocket connect timeout')), 3000);
+    ws.onopen = () => {
+      clearTimeout(timer);
+      resolve({
+        messages,
+        send: (message) => ws.send(JSON.stringify(message)),
+        close: () => ws.close(),
+      });
+    };
+    ws.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error('WebSocket error'));
+    };
+    ws.onmessage = (event) => {
+      const parsed = AgentServerMessage.safeParse(JSON.parse(String(event.data)));
+      if (parsed.success) messages.push(parsed.data);
+    };
+  });
+}
+
+async function waitFor(
+  messages: ClientMessage[],
+  predicate: (message: ClientMessage) => boolean,
+  timeout = 8000,
+): Promise<ClientMessage> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const found = messages.find(predicate);
+    if (found) return found;
+    if (Date.now() > end) throw new Error('timed out waiting for a message');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+async function createSession(problemId: string): Promise<{ id: string; dir: string }> {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/sessions',
+    payload: { problemId },
+  });
+  expect(res.statusCode).toBe(201);
+  const session = JSON.parse(res.body).session as { id: string };
+  return { id: session.id, dir: path.join(dataDir, 'sessions', session.id) };
+}
+
+beforeAll(async () => {
+  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-agent-ws-'));
+  dataDir = path.join(tmp, 'data');
+  problemsDir = path.join(tmp, 'problems');
+  await writeSessionFixture(problemsDir, 'fixture-py');
+  await writeSessionFixture(problemsDir, 'fixture-chat');
+  // The chat fixture is created with the default edit manifest; switch its mode.
+  const chatProblem = path.join(problemsDir, 'fixture-chat', 'problem.yaml');
+  const chatManifest = await readFile(chatProblem, 'utf8');
+  await writeFile(chatProblem, chatManifest.replace('runtime:', 'agent:\n  mode: chat\nruntime:'));
+  await saveSettings(dataDir, {
+    provider: 'api-key',
+    model: 'claude-sonnet-5',
+    apiKey: 'sk-ant-test',
+  });
+  app = await buildApp(
+    {},
+    {
+      problemRoots: [{ dir: problemsDir, source: 'seed' }],
+      sessions: { dataDir, backend: fakeBackend() },
+      agent: { createProvider: () => scriptedProvider() },
+    },
+  );
+  behavior = async () => undefined;
+  captured = [];
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  port = (app.server.address() as AddressInfo).port;
+});
+
+afterAll(async () => {
+  await app.close();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+describe('agent panel over WebSocket', () => {
+  it('runs a turn with a diff proposal, applies it on approval and logs everything', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    behavior = proposeBehavior('print("changed by agent")\n');
+    captured = [];
+    try {
+      const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
+      expect(ready.type === 'ready' && ready.provider).toBe('api-key');
+      expect(ready.type === 'ready' && ready.mode).toBe('edit');
+      expect(ready.type === 'ready' && ready.hasApiKey).toBe(true);
+
+      conn.send({
+        type: 'prompt',
+        text: 'Add a print statement',
+        openFile: { path: 'src/main.py', content: 'print("hello from run")\n' },
+      });
+
+      const proposal = await waitFor(conn.messages, (m) => m.type === 'proposal');
+      if (proposal.type !== 'proposal') throw new Error('expected a diff proposal');
+      expect(proposal.kind).toBe('diff');
+      expect(proposal.path).toBe('src/main.py');
+      expect(proposal.newContent).toContain('changed by agent');
+      expect(proposal.diff).toContain('-print("hello from run")');
+
+      conn.send({ type: 'approval', proposalId: proposal.proposalId, decision: 'approved' });
+
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+
+      expect(captured).toHaveLength(1);
+      const turn = captured[0]!;
+      expect(turn.system).not.toContain(CANARY);
+      expect(turn.prompt).not.toContain(CANARY);
+      // The public brief + the open file are in context; hidden data is not.
+      expect(turn.prompt).toContain('print("hello from run")');
+      expect(turn.prompt).toContain('Add a print statement');
+
+      const raw = await readFile(path.join(dir, 'events.jsonl'), 'utf8');
+      expect(raw).not.toContain(CANARY);
+      const events = await readEvents(dir);
+      expect(events.map((e) => e.type)).toEqual(
+        expect.arrayContaining([
+          'agent_prompt',
+          'agent_response',
+          'diff_proposed',
+          'diff_decided',
+          'file_saved',
+          'agent_tool_call',
+        ]),
+      );
+      const decided = events.find(
+        (e) => e.type === 'diff_decided' && e.proposalId === proposal.proposalId,
+      );
+      expect(decided?.type === 'diff_decided' && decided.decision).toBe('accepted');
+      expect(decided?.type === 'diff_decided' && decided.decisionMs).toBeGreaterThanOrEqual(0);
+      const saved = events.find(
+        (e) => e.type === 'file_saved' && e.path === 'src/main.py' && e.source === 'agent',
+      );
+      expect(saved).toBeTruthy();
+      expect(await readFile(path.join(dir, 'workspace', 'src', 'main.py'), 'utf8')).toContain(
+        'changed by agent',
+      );
+    } finally {
+      conn.close();
+    }
+  });
+
+  it('applies nothing when the candidate is rejected', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    behavior = proposeBehavior('print("changed by agent")\n');
+    captured = [];
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      conn.send({ type: 'prompt', text: 'Rewrite main.py' });
+
+      const proposal = await waitFor(conn.messages, (m) => m.type === 'proposal');
+      if (proposal.type !== 'proposal') throw new Error('expected a diff proposal');
+      expect(proposal.kind).toBe('diff');
+      conn.send({ type: 'approval', proposalId: proposal.proposalId, decision: 'rejected' });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+
+      expect(captured).toHaveLength(1);
+      expect(captured[0]!.prompt).not.toContain(CANARY);
+      const events = await readEvents(dir);
+      const decided = events.find(
+        (e) => e.type === 'diff_decided' && e.proposalId === proposal.proposalId,
+      );
+      expect(decided?.type === 'diff_decided' && decided.decision).toBe('rejected');
+      expect(events.some((e) => e.type === 'file_saved' && e.path === 'src/main.py')).toBe(false);
+      expect(await readFile(path.join(dir, 'workspace', 'src', 'main.py'), 'utf8')).toBe(
+        'print("hello from run")\n',
+      );
+    } finally {
+      conn.close();
+    }
+  });
+
+  it('is chat-only in chat mode: no diff proposal is emitted', async () => {
+    const { id, dir } = await createSession('fixture-chat');
+    const conn = await connect(id);
+    behavior = async (input) => {
+      input.host.emit({ type: 'text', delta: 'Hello from chat\n' });
+    };
+    captured = [];
+    try {
+      const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
+      expect(ready.type === 'ready' && ready.mode).toBe('chat');
+      conn.send({
+        type: 'prompt',
+        text: 'Hello',
+        openFile: { path: 'src/main.py', content: 'print("hi")\n' },
+      });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+
+      expect(captured).toHaveLength(1);
+      expect(captured[0]!.prompt).not.toContain(CANARY);
+      expect(conn.messages.some((m) => m.type === 'proposal')).toBe(false);
+      const events = await readEvents(dir);
+      expect(events.map((e) => e.type)).toEqual(
+        expect.arrayContaining(['agent_prompt', 'agent_response']),
+      );
+      expect(events.some((e) => e.type === 'diff_proposed')).toBe(false);
+    } finally {
+      conn.close();
+    }
+  });
+});

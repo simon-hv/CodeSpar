@@ -8,6 +8,7 @@ import {
   type RunCommandName,
   type RunStreamMessage,
   type SessionEndReason,
+  type AgentPanelMode,
   type SessionEvent,
   type SessionEventBody,
   type SessionInfo,
@@ -295,6 +296,16 @@ export class SessionManager {
   /** Server-side only: the loaded problem (hidden data!) of a session. */
   problemOf(id: string): LoadedProblem {
     return this.live(id).problem;
+  }
+
+  /** Server-side only: what the agent tools need for a live session. */
+  runtime(id: string): { workspaceDir: string; containerId: string; mode: AgentPanelMode } {
+    const session = this.live(id);
+    return {
+      workspaceDir: session.workspaceDir,
+      containerId: session.containerId,
+      mode: session.problem.manifest.agent.mode,
+    };
   }
 
   // ---------------------------------------------------------------- event log

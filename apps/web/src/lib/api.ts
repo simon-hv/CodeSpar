@@ -1,4 +1,8 @@
 import {
+  type AgentSettingsTestRequest,
+  AgentSettingsTestResult,
+  type AgentSettingsUpdate,
+  AgentSettingsView,
   FileContentResponse,
   FileTreeResponse,
   FileWriteResponse,
@@ -59,6 +63,19 @@ export const api = {
     }),
   endSession: (id: string) =>
     request(SessionResponse, `/api/sessions/${enc(id)}/end`, { method: 'POST' }),
+  /** Settings view: the API key is masked (or absent) — never the raw value. */
+  settings: () => request(AgentSettingsView, '/api/settings'),
+  saveSettings: (input: AgentSettingsUpdate) =>
+    request(AgentSettingsView, '/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+  /** Tests a candidate configuration (optionally with a new key) without storing it. */
+  testSettings: (input: AgentSettingsTestRequest) =>
+    request(AgentSettingsTestResult, '/api/settings/test', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
   files: (id: string) => request(FileTreeResponse, `/api/sessions/${enc(id)}/files`),
   readFile: (id: string, path: string) =>
     request(FileContentResponse, `/api/sessions/${enc(id)}/files/content?path=${enc(path)}`),

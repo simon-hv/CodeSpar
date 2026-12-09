@@ -10,11 +10,21 @@ export interface TopBarProps {
   onBrief?: () => void;
   onCoach?: () => void;
   onEnd?: () => void;
+  onSettings?: () => void;
   ending?: boolean;
   ended?: boolean;
 }
 
-export function TopBar({ title, timer, onBrief, onCoach, onEnd, ending, ended }: TopBarProps) {
+export function TopBar({
+  title,
+  timer,
+  onBrief,
+  onCoach,
+  onEnd,
+  onSettings,
+  ending,
+  ended,
+}: TopBarProps) {
   return (
     <header className="flex h-10 shrink-0 items-center gap-4 border-b border-ide-border bg-ide-bar px-4">
       <a
@@ -49,6 +59,16 @@ export function TopBar({ title, timer, onBrief, onCoach, onEnd, ending, ended }:
           className={`${buttonBase} bg-ide-panel hover:bg-ide-border`}
         >
           Coach
+        </button>
+      )}
+      {onSettings && (
+        <button
+          type="button"
+          onClick={onSettings}
+          className={`${buttonBase} bg-ide-panel hover:bg-ide-border`}
+          title="Agent provider settings"
+        >
+          Settings
         </button>
       )}
       {onEnd && (

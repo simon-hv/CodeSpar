@@ -3,6 +3,8 @@ import { HealthResponse } from '@mock-coding/shared';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import type { ProblemRoot } from './problems/loader.js';
 import { problemRoutes } from './problems/routes.js';
+import { agentRoutes } from './agent/routes.js';
+import type { AgentServiceOptions } from './agent/service.js';
 import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
 import { sessionRoutes } from './sessions/routes.js';
 
@@ -20,6 +22,8 @@ export interface AppOptions {
   problemRoots?: ProblemRoot[];
   /** Session manager options (data dir, container backend, TTLs). */
   sessions?: Omit<SessionManagerOptions, 'problemRoots'>;
+  /** Inject a provider (tests); defaults to reading `data/settings.json`. */
+  agent?: { createProvider?: AgentServiceOptions['createProvider'] };
 }
 
 /** Builds the Fastify app without listening, so tests can use `inject`. */
@@ -39,6 +43,11 @@ export async function buildApp(opts: FastifyServerOptions = {}, appOpts: AppOpti
   app.decorate('sessions', manager);
   app.addHook('onClose', async () => manager.close());
   await app.register(sessionRoutes, { manager });
+  await app.register(agentRoutes, {
+    manager,
+    dataDir: manager.dataDir,
+    createProvider: appOpts.agent?.createProvider,
+  });
 
   app.get('/api/health', async (): Promise<HealthResponse> => {
     return HealthResponse.parse({

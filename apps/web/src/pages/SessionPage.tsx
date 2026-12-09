@@ -1,4 +1,5 @@
 import type {
+  AgentSettingsView,
   RunCommandName,
   SessionEndReason,
   SessionInfo,
@@ -8,6 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Group, Panel } from 'react-resizable-panels';
 import { AgentPanel } from '../components/AgentPanel';
+import { SettingsDialog } from '../components/SettingsDialog';
 import { BottomPanel, type RunState } from '../components/BottomPanel';
 import { BriefView } from '../components/BriefView';
 import type { BottomTab } from '../components/bottomTabs';
@@ -234,6 +236,19 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
 
   // ---------------------------------------------------------------- bottom panel
   const [bottomTab, setBottomTab] = useState<BottomTab>('Terminal');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<AgentSettingsView | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const openSettings = useCallback(async () => {
+    setSettingsError(null);
+    try {
+      setSettings(await api.settings());
+    } catch (err) {
+      setSettingsError(errorText(err));
+      setSettings(null);
+    }
+    setSettingsOpen(true);
+  }, []);
   const showBottomTab = useCallback(
     (tab: BottomTab) => {
       setBottomTab(tab);
@@ -364,6 +379,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
         }
         onBrief={() => showBottomTab('Brief')}
         onCoach={() => showBottomTab('Coach')}
+        onSettings={openSettings}
         onEnd={() => setConfirmEnd(true)}
         ending={ending}
         ended={!live}
@@ -449,9 +465,28 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
         </Panel>
         <ResizeHandle orientation="horizontal" />
         <Panel id="agent" defaultSize="26%" minSize="18%">
-          <AgentPanel />
+          <AgentPanel
+            sessionId={sessionId}
+            live={live}
+            activeFile={(() => {
+              const tab = tabsState.tabs.find((t) => t.path === tabsState.active);
+              return tab && !tab.loading && !tab.error
+                ? { path: tab.path, content: tab.content }
+                : null;
+            })()}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
         </Panel>
       </Group>
+
+      {settingsOpen && (
+        <SettingsDialog
+          settings={settings}
+          error={settingsError}
+          onSaved={(view) => setSettings(view)}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
 
       {confirmEnd && live && (
         <Dialog

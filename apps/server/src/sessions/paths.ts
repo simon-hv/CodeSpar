@@ -59,8 +59,10 @@ export async function resolveInWorkspace(
   root: string,
   rel: unknown,
 ): Promise<{ abs: string; rel: string; exists: boolean; isDir: boolean }> {
-  const segments = parseWorkspacePath(rel);
+  // "." is the workspace root (models often send it); "" stays invalid.
+  const segments = rel === '.' ? [] : parseWorkspacePath(rel);
   const realRoot = await realpath(root);
+  if (segments.length === 0) return { abs: realRoot, rel: '', exists: true, isDir: true };
   let current = realRoot;
   for (let i = 0; i < segments.length; i++) {
     current = path.join(current, segments[i]!);

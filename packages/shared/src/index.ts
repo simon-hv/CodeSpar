@@ -1,3 +1,4 @@
+export * from './agent.js';
 export * from './events.js';
 export * from './health.js';
 export * from './problem.js';
