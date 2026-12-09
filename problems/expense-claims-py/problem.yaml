@@ -1,0 +1,51 @@
+id: expense-claims-py
+title: Expense claims processing
+language: python
+difficulty: medium
+duration_minutes: 50
+runtime:
+  image: python:3.13-slim
+  setup: pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
+  network: none
+commands:
+  test: pytest
+  run: python -m expenses
+agent:
+  mode: edit
+bugs:
+  - id: decimal-round-half-even
+    location: expenses/money.py (round_money)
+    symptom: >-
+      Converted amounts ending in exactly half a cent round down when the cent digit is even
+      (9.225 -> 9.22), contradicting the documented half-up rule; visible tests fail.
+    hints:
+      - "Two red tests are about converted amounts. Compute one by hand: what is the exact product before rounding?"
+      - "Only values ending in exactly 5 at the third decimal are wrong. What rounding mode does round() use on a Decimal?"
+      - "round(Decimal, 2) follows the context rounding (ROUND_HALF_EVEN). Use quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)."
+  - id: meal-cap-per-expense
+    location: expenses/policy.py (apply_policy, meals)
+    symptom: >-
+      The 60 EUR daily meal allowance is applied to each meal separately instead of to all
+      meals of the employee's day combined; a visible test fails.
+    hints:
+      - "Re-read rule 3 of the Policy section in the README and compare it with the meals branch."
+      - "What state would you need to remember across lines of the same day?"
+      - "Track the amount already granted per (employee, day); each meal gets min(amount, cap - used). Rejected meals must not count."
+  - id: fx-cache-stampede
+    location: expenses/rates.py (RateCache.get_rate)
+    symptom: >-
+      Concurrent lookups of the same (currency, day) all miss the cache and each call the
+      paid FX API (check-then-await-then-set). Sequential use is fine, so visible tests pass.
+    hints:
+      - "Ticket #1: run `python -m expenses` and compare the FX call count with the number of distinct (currency, day) pairs."
+      - "process_batch gathers all claims at once. What does the cache contain while the first request for a key is still awaiting?"
+      - "Cache the in-flight task/future per key (or use a per-key asyncio.Lock) so concurrent callers await the same request; don't cache failures."
+feature:
+  summary: Reimburse mileage (km driven with a personal vehicle) using the mileage scale
+  acceptance:
+    - "Rows with category mileage, distance_km > 0 and vehicle car|motorbike|bicycle (case-insensitive) are accepted without amount/currency/receipt, never call the FX provider, and are approved."
+    - "Rates: bicycle 0.15, motorbike 0.25, car 0.45 EUR/km up to 5,000 car km in the year, 0.30 beyond; trips crossing the threshold are split."
+    - "Car year-to-date km = employee.mileage_ytd_km + earlier car trips of the claim in (date, id) order; other vehicles don't count."
+    - "Amount rounded half-up to the cent; invalid mileage rows (missing/<= 0 distance, unknown vehicle) are rejected lines, not exceptions."
+grading:
+  hidden_tests_dest: tests/hidden

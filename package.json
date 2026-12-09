@@ -11,6 +11,8 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:docker": "DOCKER_TESTS=1 vitest run --project server docker",
+    "validate": "pnpm --silent --filter @mock-coding/server validate",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

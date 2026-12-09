@@ -43,5 +43,22 @@ worktrees kanban : 31411/31412 sont ceux du checkout principal lancé par Launch
 | `pnpm lint`      | ESLint (flat config, `eslint.config.js`)     |
 | `pnpm test`      | Vitest (projets `web`, `server`, `shared`)   |
 | `pnpm format`    | Prettier (`pnpm format:check` pour vérifier) |
+| `pnpm test:docker` | Tests d'intégration Docker (`DOCKER_TESTS=1`, lent : build d'images) |
+| `pnpm validate <dossier\|slug>… \| --all` | Valide des problèmes dans Docker (voir ci-dessous) |
 
 Pas de build de prod sur le Pi (voir `AGENTS.md`).
+
+## Problèmes
+
+Format : [`docs/PROBLEMS.md`](docs/PROBLEMS.md). Problèmes « seed » dans `problems/`, générés
+dans `data/problems/` (gitignoré). L'API (`GET /api/problems`, `GET /api/problems/:id`) ne sert
+que la projection `PublicProblem` + `brief.md`.
+
+```sh
+pnpm validate problems/subscription-billing-ts   # ou un slug, ou --all ; -v pour les logs Docker
+```
+
+`validate` construit l'image (cache par hash du Dockerfile + `workspace/`), lance les tests
+visibles sur le workspace d'origine (≥ 1 doit échouer), applique `hidden/solution.patch`, puis
+relance les tests visibles et visibles + cachés (tout doit passer). Conteneurs offline, non-root,
+labellisés `mock-coding.dev=1` et supprimés.

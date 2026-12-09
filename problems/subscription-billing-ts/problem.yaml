@@ -1,0 +1,50 @@
+id: subscription-billing-ts
+title: Subscription billing service
+language: typescript
+difficulty: medium
+duration_minutes: 50
+runtime:
+  dockerfile: Dockerfile
+  network: none
+commands:
+  test: npm test
+  run: npm start
+agent:
+  mode: edit
+bugs:
+  - id: add-months-overflow
+    location: src/dates.ts (addMonths)
+    symptom: >-
+      Subscriptions started on the 29th-31st get a period end in the wrong month
+      (Jan 31 + 1 month lands on Mar 2 instead of Feb 29); a visible test fails.
+    hints:
+      - "The red test is about dates. Which helper builds a billing period end?"
+      - "Read the addMonths doc comment, then try it in your head on January 31st."
+      - "Date#setUTCMonth keeps the day of month and lets it overflow into the following month; clamp to the target month's last day (daysInMonthUTC exists)."
+  - id: pagination-cursor-ties
+    location: src/http/pagination.ts (cursor / paginate)
+    symptom: >-
+      GET /invoices drops invoices when several share the same createdAt (every invoice of
+      a renewal run does); a visible test fails.
+    hints:
+      - "Ticket #2: which invoices are missing? What do they have in common?"
+      - "Look at what the cursor encodes and how the next page is filtered."
+      - "createdAt is not unique: the keyset must be (createdAt, id), with a matching sort order and a strict tuple comparison."
+  - id: idempotency-race
+    location: src/payments/charges.ts (payInvoice)
+    symptom: >-
+      Two concurrent pay requests with the same Idempotency-Key both charge the card
+      (check-then-act across awaits). Sequential retries are fine, so visible tests pass.
+    hints:
+      - "Ticket #1 is about a double click. Can you reproduce it with two requests in flight at the same time (Promise.all)?"
+      - "Between findChargeByIdempotencyKey and saveCharge there are several awaits. What can another request do meanwhile?"
+      - "Make concurrent callers with the same key share one in-flight attempt (e.g. a Map<key, Promise<Charge>>), or reserve the key atomically before charging."
+feature:
+  summary: Apply coupons from the catalog to subscriptions (discount on renewal invoices)
+  acceptance:
+    - "POST /subscriptions/:id/coupon {code}: 200 + subscription view with coupon; code is case-insensitive; 400 missing code; 404 unknown subscription; 409 canceled; 422 unknown or expired code; a new coupon replaces the current one."
+    - "GET /subscriptions/:id exposes coupon (object with code) or null."
+    - "Renewal invoices get a line {kind: 'discount', amountCents < 0, description containing the code}; percent rounded half-up; fixed amount capped at the subtotal; VAT computed on the discounted subtotal."
+    - "once: used by one renewal invoice then removed (coupon: null); forever: kept."
+grading:
+  hidden_tests_dest: tests/hidden
