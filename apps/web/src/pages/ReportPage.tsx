@@ -197,7 +197,13 @@ function Scores({ data }: { data: AxisScores | undefined }) {
                 style={{ width: `${(score.score / 5) * 100}%` }}
               />
             </div>
-            <p className="mt-2 text-xs text-ide-text">{score.justification}</p>
+            <p className="mt-2 text-xs text-ide-text">
+              {score.justification ?? (
+                <span className="text-ide-muted">
+                  Justification is available after revealing the report.
+                </span>
+              )}
+            </p>
           </div>
         ))}
       </div>
@@ -242,7 +248,7 @@ function Feature({
   summary,
 }: {
   status: PublicDebriefReport['feature']['status'];
-  summary: string;
+  summary?: string;
 }) {
   return (
     <section
@@ -255,7 +261,9 @@ function Feature({
       <div className="flex items-center gap-2">
         <span className={pill(status)}>{status.replace('_', ' ')}</span>
       </div>
-      <p className="mt-2 text-sm text-ide-text">{summary}</p>
+      <p className="mt-2 text-sm text-ide-text">
+        {summary ?? 'The coach’s summary is available after revealing the report.'}
+      </p>
     </section>
   );
 }
@@ -349,7 +357,12 @@ function Timeline({ data }: { data: string[] }) {
 }
 
 function Improvements({ data }: { data: string[] | undefined }) {
-  if (!data?.length) return null;
+  if (!data?.length)
+    return (
+      <p className="text-xs text-ide-muted">
+        The three improvements are part of the full report and appear after revealing the solution.
+      </p>
+    );
   return (
     <section
       aria-labelledby="improvements-heading"

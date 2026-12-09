@@ -100,6 +100,8 @@ export interface ToolHost {
   logEvent: (body: SessionEventBody) => Promise<unknown>;
   /** Applies an accepted diff through the session file API (logs file_saved/source=agent). */
   writeFile: (rel: string, content: string) => Promise<{ size: number }>;
+  /** True while an end/debrief seals the workspace (hidden tests are being graded). */
+  isSealed?: () => boolean;
   approvals: ApprovalHub;
 }
 
@@ -498,6 +500,14 @@ export async function executeTool(
 ): Promise<ToolResult> {
   const tool = toolBaseName(rawName);
   const callId = randomBytes(12).toString('hex');
+  // The workspace is sealed while an end/debrief grades: no tool (even in an in-flight turn) may
+  // touch the hidden tests that are copied in for grading.
+  if (host.isSealed?.()) {
+    return {
+      text: 'The session is being ended; the agent is no longer available.',
+      isError: true,
+    };
+  }
   host.emit({
     type: 'tool_call',
     callId,

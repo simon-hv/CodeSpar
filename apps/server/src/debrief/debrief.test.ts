@@ -251,6 +251,57 @@ function gradingBackend(visibleExit = 1, gradedExit = 0): ContainerBackend {
   };
 }
 
+/** Backend that blocks the graded command once the hidden tests are copied in. */
+function blockingGradingBackend(opts: { visibleExit?: number; gradedExit?: number } = {}) {
+  const base = fakeBackend();
+  let workspace: string | undefined;
+  let releaseGraded: (() => void) | undefined;
+  const block = new Promise<void>((resolve) => {
+    releaseGraded = resolve;
+  });
+  const backend: ContainerBackend = {
+    ...base,
+    start: async (options: StartContainerOptions) => {
+      workspace = options.workspaceDir;
+      return base.start(options);
+    },
+    execStream: async (_containerId, _cmd, env, onOutput) => {
+      const hasHidden = workspace
+        ? await readdir(path.join(workspace, 'tests/hidden'), { withFileTypes: true }).then(
+            (entries) => entries.some((entry) => entry.isFile()),
+            () => false,
+          )
+        : false;
+      if (hasHidden) {
+        onOutput('running graded (blocked for the test)\n');
+        await block;
+        onOutput('hidden ok\n');
+        return { done: Promise.resolve(opts.gradedExit ?? 0) };
+      }
+      const command = env.find((line) => line.startsWith('MC_CMD='))?.slice(7) ?? '';
+      onOutput(`running ${command}\n`);
+      onOutput('visible failing\n');
+      return { done: Promise.resolve(opts.visibleExit ?? 1) };
+    },
+  };
+  return { backend, release: () => releaseGraded?.() };
+}
+
+/** Waits until the hidden tests have been copied into the workspace (grading in flight). */
+async function waitForHiddenTests(dataDir: string, id: string): Promise<void> {
+  const target = path.join(dataDir, 'sessions', id, 'workspace/tests/hidden/test_hidden.py');
+  const end = Date.now() + 5_000;
+  for (;;) {
+    try {
+      await access(target);
+      return;
+    } catch {
+      if (Date.now() > end) throw new Error('hidden tests were never copied into the workspace');
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
 function fakeCoach(replies: string[]): CoachProvider {
   let index = 0;
   return {
@@ -397,6 +448,15 @@ describe('debrief (SPEC §7)', () => {
     expect(publicReport.scores).toHaveLength(6);
     expect(publicReport.overallScore).toBe(expected);
     expect(publicReport.tests.graded?.outputAvailable).toBe(true);
+    // Public projection: structured facts only — no coach prose, no bug evidence.
+    expect(publicReport.scores?.every((score) => score.justification === undefined)).toBe(true);
+    expect(publicReport.feature.summary).toBeUndefined();
+    expect(publicReport.improvements).toBeUndefined();
+    expect(publicReport.timeline).toEqual([
+      'End-of-session visible tests: exit 1 — failed.',
+      'End-of-session grading with hidden tests: exit 0 — passed.',
+      'Session ended (user).',
+    ]);
     const wire = publicRes.body;
     for (const hidden of [
       CANARY,
@@ -405,7 +465,7 @@ describe('debrief (SPEC §7)', () => {
       'acceptance one',
       'notes: reproduce first',
       'solution line',
-      'hidden test',
+      'def test_hidden()',
     ]) {
       expect(wire).not.toContain(hidden);
     }
@@ -440,9 +500,17 @@ describe('debrief (SPEC §7)', () => {
     expect(publicReport.status).toBe('complete');
     expect(publicReport.bugs).toHaveLength(1);
     expect(publicReport.bugs[0]?.status).toBe('fixed');
-    // Free-text evidence is withheld: a paraphrase of a hidden location/symptom must not
-    // reach the browser, even though the coach wrote it in the evidence field.
+    // Free-text evidence is withheld, and so is every other coach-authored field: a paraphrase
+    // of a hidden location/symptom must not reach the browser.
     expect(publicReport.bugs[0]?.evidence).toBeUndefined();
+    expect(publicReport.scores?.every((score) => score.justification === undefined)).toBe(true);
+    expect(publicReport.feature.summary).toBeUndefined();
+    expect(publicReport.improvements).toBeUndefined();
+    expect(publicReport.timeline).toEqual([
+      'End-of-session visible tests: exit 1 — failed.',
+      'End-of-session grading with hidden tests: exit 0 — passed.',
+      'Session ended (user).',
+    ]);
 
     const wire = publicRes.body;
     for (const secret of [
@@ -468,6 +536,12 @@ describe('debrief (SPEC §7)', () => {
     expect(revealRes.body).toContain('index.js (double)');
     expect(revealRes.body).toContain('doubling');
     expect(revealRes.body).toContain('negative inputs');
+    // The full report carries the coach prose that the public withholds.
+    expect(revealRes.body).toContain('The doubling bug was understood quickly.');
+    expect(revealRes.body).toContain('Review the doubling logic before editing.');
+    expect(revealRes.body).toContain(
+      'The fix was applied in index.js and the doubling path now works.',
+    );
   });
 
   it('writes an unavailable report (no scores) when the coach cannot produce valid JSON', async () => {
@@ -570,5 +644,124 @@ describe('debrief (SPEC §7)', () => {
       (event) => event.type === 'debrief_tests_run' && event.phase === 'graded',
     );
     expect(gradingRuns).toHaveLength(1);
+  });
+
+  it('seals on the timer-end path too, not just an explicit End', async () => {
+    const { backend, release } = blockingGradingBackend();
+    app = await buildApp(
+      {},
+      {
+        problemRoots: [{ dir: path.join(tmp, 'problems'), source: 'seed' }],
+        sessions: { dataDir, backend, sessionTimerMs: 200 },
+        coach: {
+          ...DEBIFF_APP_OPTS.coach,
+          createProvider: () => fakeCoach([JSON.stringify(DEBRIEF_JSON)]),
+        },
+        debrief: { timeoutMs: 5_000, maxRepairs: 1, gradingTimeoutMs: 5_000 },
+      },
+    );
+    await app.ready();
+    const id = await createSession();
+
+    await waitForHiddenTests(dataDir, id);
+    const read = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${id}/files/content?path=tests/hidden/test_hidden.py`,
+    });
+    expect(read.statusCode).toBe(409);
+    expect(read.body).not.toContain(CANARY);
+
+    release();
+    const started = Date.now();
+    let ended = await app.inject({ method: 'GET', url: `/api/sessions/${id}` });
+    while (
+      ended.statusCode === 200 &&
+      SessionResponse.parse(ended.json()).session.status === 'running'
+    ) {
+      if (Date.now() - started > 10_000) throw new Error('session did not end after the timer');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      ended = await app.inject({ method: 'GET', url: `/api/sessions/${id}` });
+    }
+    const session = SessionResponse.parse(ended.json()).session;
+    expect(session.endReason).toBe('timer');
+    expect(session.debrief?.available).toBe(true);
+  });
+
+  it('seals the workspace and refuses file/run access while the debrief grades hidden tests', async () => {
+    const { backend, release } = blockingGradingBackend();
+    app = await buildApp(
+      {},
+      {
+        problemRoots: [{ dir: path.join(tmp, 'problems'), source: 'seed' }],
+        sessions: { dataDir, backend, sessionTimerMs: 10 ** 9 },
+        coach: {
+          ...DEBIFF_APP_OPTS.coach,
+          createProvider: () => fakeCoach([JSON.stringify(DEBRIEF_JSON)]),
+        },
+        debrief: { timeoutMs: 5_000, maxRepairs: 1, gradingTimeoutMs: 5_000 },
+      },
+    );
+    await app.ready();
+    const id = await createSession();
+    // Do not await: the graded command blocks until the test releases it.
+    const ending = endSession(id);
+
+    await waitForHiddenTests(dataDir, id);
+    // The session is still live/running (the end is in flight) but sealed.
+    const info = await app.inject({ method: 'GET', url: `/api/sessions/${id}` });
+    expect(SessionResponse.parse(info.json()).session.status).toBe('running');
+
+    const tree = await app.inject({ method: 'GET', url: `/api/sessions/${id}/files` });
+    expect(tree.statusCode).toBe(409);
+    expect(tree.body).not.toContain(CANARY);
+
+    const read = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${id}/files/content?path=tests/hidden/test_hidden.py`,
+    });
+    expect(read.statusCode).toBe(409);
+    expect(read.body).not.toContain(CANARY);
+
+    const write = await app.inject({
+      method: 'PUT',
+      url: `/api/sessions/${id}/files/content`,
+      payload: { path: 'tests/hidden/test_hidden.py', content: 'TAMPERED_BY_CANDIDATE' },
+    });
+    expect(write.statusCode).toBe(409);
+    expect(write.body).not.toContain(CANARY);
+
+    const run = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${id}/run`,
+      payload: { command: 'test' },
+    });
+    expect(run.statusCode).toBe(409);
+
+    // The candidate-facing agent refuses to attach while the workspace is sealed.
+    const agentWs = await app.injectWS(`/ws/sessions/${id}/agent`);
+    const agentClosed = new Promise<{ code: number; reason: string }>((resolve) => {
+      agentWs.on('close', (code: number, reason: Buffer) =>
+        resolve({ code, reason: reason.toString() }),
+      );
+    });
+    const agentMessages: string[] = [];
+    agentWs.on('message', (data: Buffer) => agentMessages.push(data.toString()));
+    const close = await Promise.race([
+      agentClosed,
+      new Promise<{ code: number; reason: string }>((resolve) =>
+        setTimeout(() => resolve({ code: -1, reason: 'timeout' }), 2000),
+      ),
+    ]);
+    expect(close.code, close.reason).toBe(4409);
+    expect(agentMessages.join('\n')).not.toContain('"ready"');
+
+    release();
+    const ended = await ending;
+    expect(ended.statusCode).toBe(200);
+    expect(SessionResponse.parse(ended.json()).session.debrief?.available).toBe(true);
+    // The hidden copy was removed again after grading (and the container went with the session).
+    await expect(
+      access(path.join(dataDir, 'sessions', id, 'workspace/tests/hidden/test_hidden.py')),
+    ).rejects.toThrow();
   });
 });

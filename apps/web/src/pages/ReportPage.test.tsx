@@ -48,8 +48,8 @@ const baseScores = [
   { axis: 'time_management', weight: 0.1, score: 3, justification: 'Finished with time to spare.' },
 ];
 
-/** The public projection is redacted: the same axes with placeholder justifications. */
-const publicScores = baseScores.map((score) => ({ ...score, justification: '[redacted]' }));
+/** The public projection is structured-only: scores without justifications, no coach prose. */
+const publicScores = baseScores.map(({ axis, weight, score }) => ({ axis, weight, score }));
 
 const publicReport = (over: Partial<PublicDebriefReport> = {}): PublicDebriefReport =>
   ({
@@ -75,11 +75,14 @@ const publicReport = (over: Partial<PublicDebriefReport> = {}): PublicDebriefRep
       hiddenTestsCopied: true,
     },
     bugs: [{ status: 'fixed' }],
-    feature: { status: 'implemented', summary: 'Added the summary command.' },
-    timeline: ['[redacted]', '[redacted]', '[redacted]'],
+    feature: { status: 'implemented' },
+    timeline: [
+      'End-of-session visible tests: exit 0 — passed.',
+      'End-of-session grading with hidden tests: exit 1 — failed.',
+      'Session ended (user).',
+    ],
     scores: publicScores,
     overallScore: 4,
-    improvements: ['[redacted]', '[redacted]', '[redacted]'],
     generatedAt: '2026-12-09T11:05:00.000Z',
     ...over,
   }) as PublicDebriefReport;
@@ -161,10 +164,25 @@ describe('ReportPage', () => {
     // Public projection: bug evidence is withheld (statuses only); the full report has it.
     expect(screen.getByText('Details are available after revealing the solution.')).toBeTruthy();
     expect(screen.queryByText('Fixed the off-by-one in the counter.')).toBeNull();
-    expect(screen.getByText('Added the summary command.')).toBeTruthy();
+    // Public projection: no coach prose at all — placeholders point at the reveal.
+    expect(
+      screen.getAllByText('Justification is available after revealing the report.').length,
+    ).toBe(baseScores.length);
+    expect(
+      screen.getByText('The coach’s summary is available after revealing the report.'),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        'The three improvements are part of the full report and appear after revealing the solution.',
+      ),
+    ).toBeTruthy();
     expect(screen.getByText('Debugging')).toBeTruthy();
-    // Public projection: the coach prose is redacted, not leaked.
-    expect(screen.getAllByText('[redacted]').length).toBeGreaterThan(0);
+    // Public projection: the deterministic timeline, not the coach's.
+    expect(
+      screen.getByText('End-of-session grading with hidden tests: exit 1 — failed.'),
+    ).toBeTruthy();
+    expect(screen.queryByText('Full timeline: explored the code.')).toBeNull();
+    expect(screen.queryByText('Full improvement one.')).toBeNull();
     expect(
       screen.queryByText('Reproduced the failure, formed a hypothesis, then verified the fix.'),
     ).toBeNull();

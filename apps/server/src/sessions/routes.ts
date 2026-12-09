@@ -99,7 +99,7 @@ export async function sessionRoutes(app: FastifyInstance, opts: SessionRoutesOpt
 
   app.get<{ Params: { id: string } }>('/api/sessions/:id/files', async (req, reply) => {
     try {
-      const session = manager.live(req.params.id);
+      const session = manager.livePublic(req.params.id);
       return FileTreeResponse.parse(await listWorkspace(session.workspaceDir));
     } catch (err) {
       return sendError(reply, err);
@@ -110,7 +110,7 @@ export async function sessionRoutes(app: FastifyInstance, opts: SessionRoutesOpt
     '/api/sessions/:id/files/content',
     async (req, reply) => {
       try {
-        const session = manager.live(req.params.id);
+        const session = manager.livePublic(req.params.id);
         const file = await readWorkspaceFile(session.workspaceDir, req.query.path);
         return FileContentResponse.parse({ path: file.rel, content: file.content });
       } catch (err) {
@@ -158,7 +158,7 @@ export async function sessionRoutes(app: FastifyInstance, opts: SessionRoutesOpt
     const body = RunRequest.safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: 'invalid body' });
     try {
-      manager.live(req.params.id);
+      manager.livePublic(req.params.id);
     } catch (err) {
       return sendError(reply, err);
     }

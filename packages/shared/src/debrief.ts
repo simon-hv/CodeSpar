@@ -14,8 +14,11 @@ import { DebriefAxisId } from './axes.js';
  * - `DebriefReport` is the server-side truth stored in `data/sessions/<id>/report.json`: it
  *   includes hidden bug ids/locations, the hidden acceptance criteria and the reference
  *   solution/notes (revealed only by an explicit "Show solution" request).
- * - `PublicDebriefReport` is what the candidate's browser gets by default: no hidden ids,
- *   locations, acceptance, solution or notes, and no hidden-test output.
+ * - `PublicDebriefReport` is what the candidate's browser gets by default: structured facts only
+ *   (axis scores/weights, fix statuses, feature status, visible test results, the graded exit
+ *   code without its output, a deterministic timeline). No hidden ids/locations/acceptance/
+ *   solution/notes and no hidden-test output — and no coach prose either, because free text can
+ *   paraphrase hidden data; all of it appears only in the full report behind "Show solution".
  */
 
 /** Default weights (sum 1); the manifest `rubric` overrides them per axis. */
@@ -221,7 +224,12 @@ export const PublicAxisScore = z.object({
   axis: DebriefAxisId,
   weight: z.number().positive(),
   score: z.number().int().min(1).max(5),
-  justification: z.string().min(1),
+  /**
+   * The coach's justification is withheld from the public projection: free text can paraphrase
+   * hidden symptom/location data, and no text filter can guarantee otherwise. The full report
+   * (behind "Show solution") carries it.
+   */
+  justification: z.string().min(1).optional(),
 });
 export type PublicAxisScore = z.infer<typeof PublicAxisScore>;
 
@@ -239,7 +247,12 @@ export const PublicDebriefReport = z.strictObject({
   bugs: z.array(PublicBugFinding),
   feature: z.object({
     status: FeatureStatus,
-    summary: z.string(),
+    /**
+     * The coach's summary is withheld from the public projection for the same reason as the
+     * justifications; the full report (behind "Show solution") carries it and the acceptance
+     * criteria.
+     */
+    summary: z.string().optional(),
   }),
   timeline: z.array(z.string()),
   scores: z.array(PublicAxisScore).optional(),

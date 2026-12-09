@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DebriefReport,
@@ -78,26 +78,6 @@ interface BaseReport {
   durationMs: number;
   tests: DebriefReportType['tests'];
   reveal: { solution: string; notes: string };
-}
-
-async function listHiddenTestFiles(problemDir: string): Promise<string[]> {
-  const root = path.join(problemDir, 'hidden', 'tests');
-  const out: string[] = [];
-  const walk = async (dir: string): Promise<void> => {
-    let entries;
-    try {
-      entries = await readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile()) out.push(path.relative(root, full).split(path.sep).join('/'));
-    }
-  };
-  await walk(root);
-  return out;
 }
 
 export class DebriefService {
@@ -408,6 +388,6 @@ export class DebriefService {
   ): Promise<PublicDebriefReport | null> {
     const problem = await this.manager.problemById(sessionId).catch(() => null);
     if (!problem) return null;
-    return publicReport(report, problem.manifest, await listHiddenTestFiles(problem.dir));
+    return publicReport(report, problem.manifest);
   }
 }

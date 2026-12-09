@@ -105,6 +105,12 @@ interface Session {
   runs: Map<string, () => Promise<void>>;
   /** Fires when the candidate's time is up; ends the session with reason 'timer'. */
   timer: NodeJS.Timeout | undefined;
+  /**
+   * Set from the start of an end/debrief until the session is removed: the container is being
+   * graded (hidden tests live in the workspace at that moment) and must not be read or written
+   * through the candidate-facing API or agent.
+   */
+  sealed: boolean;
   /** path → expiry: recent writes through the file API (not re-logged as external changes). */
   apiWrites: Map<string, number>;
 }
@@ -211,6 +217,7 @@ export class SessionManager {
         runs: new Map(),
         apiWrites: new Map(),
         timer: undefined,
+        sealed: false,
       };
       session.watcher = new WorkspaceWatcher(workspaceDir, (c) =>
         this.onWorkspaceChange(session, c),
@@ -291,6 +298,11 @@ export class SessionManager {
       throw new SessionError('session not found', 404);
     }
     if (session.meta.status === 'ended') return this.toInfo(session.meta, session.problem);
+
+    // SPEC §7: seal the workspace before anything else — from here on the hidden tests (copied
+    // by the grading step) are neither readable nor writable through the candidate API/agent,
+    // and the candidate's terminal/runs are closed.
+    session.sealed = true;
 
     if (session.timer) clearTimeout(session.timer);
     session.watcher.close();
@@ -387,6 +399,37 @@ export class SessionManager {
     if (!session) throw new SessionError('session not found or ended', 404);
     session.lastActivity = Date.now();
     return session;
+  }
+
+  /**
+   * The same session, but only while the candidate may still use it. From the start of an
+   * end/debrief the manager seals the workspace (hidden tests are copied in for grading) and
+   * every candidate-facing entry point — files (read/write), runs and the agent — gets 409.
+   */
+  livePublic(id: string): Session {
+    const session = this.live(id);
+    if (session.sealed) throw new SessionError('session is being ended', 409);
+    return session;
+  }
+
+  /** Server-side only: whether the session is sealed by an in-flight end/debrief. */
+  isSealed(id: string): boolean {
+    return this.sessions.get(id)?.sealed ?? false;
+  }
+
+  /**
+   * Runtime for the candidate-facing agent (the WS and its tools). Refused while sealed so a
+   * prompt cannot read the hidden tests that are being graded. Internal server flows (the
+   * debrief) keep using `runtime`.
+   */
+  agentRuntime(id: string): { workspaceDir: string; containerId: string; mode: AgentPanelMode } {
+    const session = this.live(id);
+    if (session.sealed) throw new SessionError('session is being ended', 409);
+    return {
+      workspaceDir: session.workspaceDir,
+      containerId: session.containerId,
+      mode: session.problem.manifest.agent.mode,
+    };
   }
 
   async info(id: string): Promise<SessionInfo> {
@@ -525,7 +568,7 @@ export class SessionManager {
     content: string,
     source: 'editor' | 'agent' = 'editor',
   ): Promise<{ rel: string; size: number }> {
-    const session = this.live(id);
+    const session = this.livePublic(id);
     const before =
       typeof rel === 'string'
         ? await readWorkspaceFileIfExists(session.workspaceDir, rel).catch(() => null)
@@ -572,7 +615,7 @@ export class SessionManager {
     send: (msg: RunStreamMessage) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    const session = this.live(id);
+    const session = this.livePublic(id);
     const commandLine = session.problem.manifest.commands[command];
     if (!commandLine) throw new SessionError(`no "${command}" command for this problem`, 400);
     await Promise.all([...session.runs.values()].map((cancel) => cancel().catch(() => undefined)));
@@ -651,7 +694,7 @@ export class SessionManager {
     resize(cols: number, rows: number): void;
     close(): void;
   }> {
-    const session = this.live(id);
+    const session = this.livePublic(id);
     if (session.terminals.size >= this.maxTerminals)
       throw new SessionError('too many terminals', 429);
     const terminalId = randomBytes(4).toString('hex');

@@ -7,7 +7,7 @@ import {
 } from '@mock-coding/shared';
 import type { ContainerBackend } from '../sessions/backend.js';
 import { dockerBackend } from '../sessions/backend.js';
-import type { SessionManager } from '../sessions/manager.js';
+import { SessionError, type SessionManager } from '../sessions/manager.js';
 import { readBrief } from '../problems/loader.js';
 import { buildSystemPrompt, buildUserPrompt } from './context.js';
 import { createProvider, type AgentProvider } from './provider.js';
@@ -64,7 +64,7 @@ export class AgentService {
   }
 
   async ready(sessionId: string): Promise<AgentServerMessage> {
-    const runtime = this.manager.runtime(sessionId);
+    const runtime = this.manager.agentRuntime(sessionId);
     const settings = await loadSettings(this.opts.dataDir);
     return {
       type: 'ready',
@@ -89,10 +89,17 @@ export class AgentService {
       });
       return false;
     }
-    let runtime: ReturnType<SessionManager['runtime']>;
+    let runtime: ReturnType<SessionManager['agentRuntime']>;
     try {
-      runtime = this.manager.runtime(sessionId);
-    } catch {
+      runtime = this.manager.agentRuntime(sessionId);
+    } catch (err) {
+      if (err instanceof SessionError && err.statusCode === 409) {
+        this.emit(sessionId, {
+          type: 'error',
+          message: 'The session is ending; the agent is no longer available.',
+          retryable: false,
+        });
+      }
       return false;
     }
     const settings = await loadSettings(this.opts.dataDir);
@@ -132,6 +139,7 @@ export class AgentService {
       emit: emitter,
       logEvent: (body) => this.manager.logEvent(sessionId, body),
       writeFile: (rel, content) => this.manager.writeFile(sessionId, rel, content, 'agent'),
+      isSealed: () => this.manager.isSealed(sessionId),
       approvals: hub,
     };
 

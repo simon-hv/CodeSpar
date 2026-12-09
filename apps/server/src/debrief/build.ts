@@ -209,27 +209,49 @@ function unavailableReport(
   });
 }
 
-/** Public report for the candidate (no hidden ids, locations, acceptance, solution or notes). */
+/**
+ * The public timeline is rebuilt from facts that are already public (visible/graded exit codes
+ * and the end reason). The coach's timeline is free text and can paraphrase hidden data, so it
+ * is only shown in the full report behind "Show solution".
+ */
+export function publicTimeline(report: DebriefReport): string[] {
+  const lines: string[] = [];
+  const visible = report.tests.visible;
+  if (visible)
+    lines.push(
+      `End-of-session visible tests: exit ${visible.exitCode ?? '?'} — ${visible.passed ? 'passed' : 'failed'}.`,
+    );
+  const graded = report.tests.graded;
+  if (graded)
+    lines.push(
+      `End-of-session grading with hidden tests: exit ${graded.exitCode ?? '?'} — ${graded.passed ? 'passed' : 'failed'}.`,
+    );
+  lines.push(`Session ended (${report.endReason}).`);
+  return lines.slice(0, 12);
+}
+
+/**
+ * Public report for the candidate: structured facts only.
+ *
+ * Every coach-authored free-text field (score justifications, the feature summary, the timeline,
+ * the improvements) and the bug evidence is withheld, because free text can paraphrase hidden
+ * symptoms/locations and no text filter can guarantee otherwise. They appear only in the full
+ * report behind "Show solution". What remains public is already public by construction: the
+ * axis scores/weights, the fix statuses, the feature status, the visible test results, the
+ * graded run's exit code (without its output) and the deterministic timeline.
+ */
 export function publicReport(
   report: DebriefReport,
-  problem: ProblemManifest,
-  hiddenTestFiles: string[] = [],
+  // Kept in the signature for callers/tests that resolve the problem alongside the report.
+  _problem: ProblemManifest,
 ): PublicDebriefReport {
   if (report.status === 'unavailable') {
-    return unavailableReport(report, problem, report.timeline);
+    return unavailableReport(report, _problem, report.timeline);
   }
-  const literals = hiddenLiterals(
-    problem,
-    report.reveal?.solution ?? '',
-    report.reveal?.notes ?? '',
-    hiddenTestFiles,
-  );
-  const redact = (text: string) => redactText(text, literals);
   const scores = (report.scores ?? []).map((score) => ({
     axis: score.axis,
     weight: score.weight,
     score: score.score,
-    justification: redact(score.justification),
   }));
   return PublicDebriefReport.parse({
     schemaVersion: 1,
@@ -242,14 +264,10 @@ export function publicReport(
     durationMs: report.durationMs,
     tests: publicTests(report.tests),
     bugs: (report.bugs ?? []).map((bug) => ({ status: bug.status })),
-    feature: {
-      status: report.feature.status,
-      summary: redact(report.feature.summary),
-    },
-    timeline: report.timeline.map((line) => redact(line)),
-    scores: scores.length === 6 ? scores : undefined,
+    feature: { status: report.feature.status },
+    timeline: publicTimeline(report),
+    scores,
     overallScore: report.overallScore,
-    improvements: report.improvements?.map((item) => redact(item)),
     generatedAt: report.generatedAt,
   });
 }

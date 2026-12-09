@@ -6,7 +6,7 @@ import {
   type AgentServerMessage,
 } from '@mock-coding/shared';
 import type { FastifyInstance } from 'fastify';
-import type { SessionManager } from '../sessions/manager.js';
+import { SessionError, type SessionManager } from '../sessions/manager.js';
 import { allowedOriginHosts, isAllowedOrigin } from '../sessions/origin.js';
 import { AgentService, type AgentServiceOptions } from './service.js';
 import { getCliStatus, loadSettings, saveSettings, settingsView } from './settings.js';
@@ -100,9 +100,13 @@ export async function agentRoutes(app: FastifyInstance, opts: AgentRoutesOptions
         if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(msg));
       };
       try {
-        opts.manager.runtime(req.params.id);
-      } catch {
-        socket.close(4404, 'session not found');
+        opts.manager.agentRuntime(req.params.id);
+      } catch (err) {
+        // 409: an end/debrief is in flight and the container is sealed (hidden tests are in it).
+        socket.close(
+          err instanceof SessionError && err.statusCode === 409 ? 4409 : 4404,
+          'session not available',
+        );
         return;
       }
       const detach = service.attach(req.params.id, send);
