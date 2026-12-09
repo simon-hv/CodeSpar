@@ -20,6 +20,19 @@ export const LIMITS = {
   tmpfs: 'rw,exec,nosuid,nodev,size=512m',
 } as const;
 
+/**
+ * Writable scratch mounts on top of the read-only rootfs. Node problem images install their
+ * deps in /node_modules (root-owned, outside the bind-mounted /workspace), and vite/vitest write
+ * their bundled config (`.vite-temp`) and cache (`.vite`) next to the nearest node_modules:
+ * without these, `vitest` dies at startup. Mode 1777 because the container runs as the host uid.
+ * Mounted for every image (docker creates the mountpoints when missing; harmless elsewhere).
+ */
+export const SCRATCH_TMPFS: Record<string, string> = {
+  '/tmp': LIMITS.tmpfs,
+  '/node_modules/.vite-temp': 'rw,exec,nosuid,nodev,mode=1777,size=64m',
+  '/node_modules/.vite': 'rw,noexec,nosuid,nodev,mode=1777,size=128m',
+};
+
 let client: Docker | undefined;
 export function dockerClient(): Docker {
   client ??= new Docker();
@@ -70,7 +83,7 @@ export async function startSessionContainer(opts: StartContainerOptions): Promis
       CapDrop: ['ALL'],
       SecurityOpt: ['no-new-privileges'],
       ReadonlyRootfs: true,
-      Tmpfs: { '/tmp': LIMITS.tmpfs },
+      Tmpfs: SCRATCH_TMPFS,
       Init: true,
       AutoRemove: false,
     },

@@ -15,9 +15,11 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { dockerAvailable } from '../problems/docker.js';
+import { defaultProblemRoots } from '../problems/loader.js';
 import {
   INSTANCE_LABEL,
   LIMITS,
+  SCRATCH_TMPFS,
   SESSION_LABEL,
   containerName,
   execCapture,
@@ -100,6 +102,8 @@ describe.skipIf(!enabled)('session runner (docker)', () => {
     expect(info.HostConfig.CapDrop).toEqual(['ALL']);
     expect(info.HostConfig.SecurityOpt).toContain('no-new-privileges');
     expect(info.HostConfig.ReadonlyRootfs).toBe(true);
+    // Only in-memory scratch dirs are writable besides /workspace.
+    expect(Object.keys(info.HostConfig.Tmpfs).sort()).toEqual(Object.keys(SCRATCH_TMPFS).sort());
     expect(info.HostConfig.Privileged).toBe(false);
     const mounts = info.Mounts.map((m: { Source: string; Destination: string }) => [
       m.Source,
@@ -294,4 +298,64 @@ describe.skipIf(!enabled)('session runner (docker)', () => {
     await fresh.close();
     await crashed.close(); // container already gone: must not throw
   }, 300_000);
+});
+
+/**
+ * Regression: every seed's Test and Run commands must actually start inside the hardened session
+ * container (read-only rootfs, non-root). The TS seed once died at vitest startup because vite
+ * could not write `/node_modules/.vite-temp`.
+ */
+describe.skipIf(!enabled)('seed problems run in session containers (docker)', () => {
+  let tmp: string;
+  let manager: SessionManager;
+
+  beforeAll(async () => {
+    tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-seeds-docker-'));
+    manager = new SessionManager({
+      dataDir: path.join(tmp, 'data'),
+      problemRoots: defaultProblemRoots().filter((r) => r.source === 'seed'),
+    });
+  });
+
+  afterAll(async () => {
+    const instance = manager.instance;
+    await manager.close();
+    expect(containersOf(instance)).toBe('');
+    await rm(tmp, { recursive: true, force: true });
+  }, 60_000);
+
+  // Signature of a suite that actually ran (summary line), per test runner.
+  const SEEDS = [
+    { id: 'expense-claims-py', suiteRan: /\d+ (passed|failed)/ },
+    { id: 'subscription-billing-ts', suiteRan: /Tests\s+.*\d+ (passed|failed)/ },
+  ];
+
+  for (const seed of SEEDS) {
+    it(`${seed.id}: test runs the suite and run starts the program`, async () => {
+      const info = await manager.create(seed.id);
+      const exec = async (command: 'test' | 'run', ms: number) => {
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), ms); // long-running programs (servers)
+        const msgs: RunStreamMessage[] = [];
+        await manager.run(info.id, command, (m) => msgs.push(m), abort.signal);
+        clearTimeout(timer);
+        const output = msgs.map((m) => (m.type === 'output' ? m.data : '')).join('');
+        return { output, exit: msgs.at(-1) };
+      };
+
+      const test = await exec('test', 120_000);
+      expect(test.output).not.toMatch(/EROFS|EACCES|ENOENT|Read-only file system/);
+      expect(test.output).toMatch(seed.suiteRan);
+      expect(test.exit).toMatchObject({ type: 'exit', cancelled: false, timedOut: false });
+
+      const run = await exec('run', 8_000);
+      expect(run.output).not.toMatch(/EROFS|EACCES|ENOENT|Read-only file system|Traceback/);
+      expect(run.output.trim().length).toBeGreaterThan(0);
+      // Either the program exited cleanly or it was still serving when we stopped it.
+      const exit = run.exit as Extract<RunStreamMessage, { type: 'exit' }>;
+      expect(exit.cancelled || exit.exitCode === 0).toBe(true);
+
+      await manager.end(info.id, 'user');
+    }, 300_000);
+  }
 });
