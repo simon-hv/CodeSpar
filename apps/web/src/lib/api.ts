@@ -3,6 +3,8 @@ import {
   AgentSettingsTestResult,
   type AgentSettingsUpdate,
   AgentSettingsView,
+  CoachHistoryResponse,
+  CoachReply,
   FileContentResponse,
   FileTreeResponse,
   FileWriteResponse,
@@ -92,6 +94,15 @@ export const api = {
       body: JSON.stringify(event),
     }).catch(() => undefined);
   },
+  /** One on-demand coach hint (never the solution; the server guards the reply). */
+  coachReply: (id: string, question?: string) =>
+    request(CoachReply, `/api/sessions/${enc(id)}/coach`, {
+      method: 'POST',
+      body: JSON.stringify(question ? { question } : {}),
+    }),
+  /** Hint history for the Coach tab (chronological). */
+  coachHistory: (id: string) =>
+    request(CoachHistoryResponse, `/api/sessions/${enc(id)}/coach/history`),
   /** Streams a Run/Test command (NDJSON); resolves when the stream ends, rejects on abort. */
   run: async (
     id: string,

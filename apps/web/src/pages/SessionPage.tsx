@@ -12,6 +12,7 @@ import { AgentPanel } from '../components/AgentPanel';
 import { SettingsDialog } from '../components/SettingsDialog';
 import { BottomPanel, type RunState } from '../components/BottomPanel';
 import { BriefView } from '../components/BriefView';
+import { CoachView } from '../components/CoachView';
 import type { BottomTab } from '../components/bottomTabs';
 import { dialogButton } from '../components/buttonStyles';
 import { Dialog } from '../components/Dialog';
@@ -453,11 +454,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
                       error={briefQuery.error ? errorText(briefQuery.error) : undefined}
                     />
                   ),
-                  Coach: (
-                    <p className="p-3 font-mono text-xs text-ide-muted">
-                      Coach hints will appear here.
-                    </p>
-                  ),
+                  Coach: <CoachView sessionId={sessionId} live={live} />,
                 }}
               />
             </Panel>

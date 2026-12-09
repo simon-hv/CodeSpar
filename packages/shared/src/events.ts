@@ -99,12 +99,22 @@ export const SessionEventBody = z.discriminatedUnion('type', [
   }),
 
   // ---- coach (SPEC §7) ----
-  z.object({ type: z.literal('coach_hint_requested'), question: text.optional() }),
+  z.object({
+    type: z.literal('coach_hint_requested'),
+    /** Pairs the request with its answer in the event log/history. */
+    requestId: text,
+    question: text.optional(),
+  }),
   z.object({
     type: z.literal('coach_hint_given'),
+    requestId: text,
     hint: text,
     topic: text.optional(),
     level: z.number().int().optional(),
+    bugId: text.optional(),
+    /** 'model' = guarded model reply; 'fallback' = every attempt was blocked as a spoiler. */
+    source: z.enum(['model', 'fallback']).optional(),
+    blocked: z.boolean().optional(),
   }),
 ]);
 export type SessionEventBody = z.infer<typeof SessionEventBody>;

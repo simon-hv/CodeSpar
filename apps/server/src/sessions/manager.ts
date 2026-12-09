@@ -298,6 +298,21 @@ export class SessionManager {
     return this.live(id).problem;
   }
 
+  /** Server-side only: ids of live sessions (for the coach observer). */
+  liveIds(): string[] {
+    return [...this.sessions.keys()];
+  }
+
+  /** Server-side only: the session directory (live or ended; 404 if unknown). */
+  async sessionDir(id: string): Promise<string> {
+    const live = this.sessions.get(id);
+    if (live) return live.dir;
+    if (!SessionId.safeParse(id).success) throw new SessionError('session not found', 404);
+    const dir = path.join(this.sessionsDir, id);
+    if (!(await this.readMeta(dir))) throw new SessionError('session not found', 404);
+    return dir;
+  }
+
   /** Server-side only: what the agent tools need for a live session. */
   runtime(id: string): { workspaceDir: string; containerId: string; mode: AgentPanelMode } {
     const session = this.live(id);

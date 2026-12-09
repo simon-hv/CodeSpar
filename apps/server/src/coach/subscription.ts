@@ -1,0 +1,73 @@
+import { query, type Options } from '@anthropic-ai/claude-agent-sdk';
+import type { CoachProvider, CoachTurnInput } from './provider.js';
+
+/**
+ * Coach provider for the Claude subscription (SPEC §7). Runs the logged-in `claude` CLI through
+ * the Agent SDK, but with `tools: []`, no MCP servers and no resume: the coach has no file or
+ * shell access and keeps one short, independent exchange per hint.
+ */
+export function createCoachSubscriptionProvider(opts: {
+  model: string | undefined;
+  cwd: string;
+}): CoachProvider {
+  return {
+    id: 'subscription',
+    async stream(input: CoachTurnInput): Promise<string> {
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      input.signal.addEventListener('abort', onAbort, { once: true });
+
+      const options: Options = {
+        cwd: opts.cwd,
+        systemPrompt: { type: 'custom', prompt: input.system },
+        tools: [],
+        permissionMode: 'bypassPermissions',
+        includePartialMessages: true,
+        abortController: controller,
+        env: (() => {
+          const env = { ...process.env };
+          // Never let an ambient API key override the subscription login.
+          delete env.ANTHROPIC_API_KEY;
+          delete env.API_BASE_URL;
+          return env;
+        })(),
+        ...(opts.model ? { model: opts.model } : {}),
+      };
+
+      let streamed = '';
+      let collected = '';
+      let sawStream = false;
+      try {
+        for await (const message of query({ prompt: input.prompt, options })) {
+          if (message.type === 'stream_event') {
+            const event = (
+              message as {
+                event?: { type?: string; delta?: { type?: string; text?: string } };
+              }
+            ).event;
+            if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+              const delta = event.delta.text ?? '';
+              if (delta) {
+                sawStream = true;
+                streamed += delta;
+              }
+            }
+          } else if (message.type === 'assistant') {
+            for (const block of message.message.content) {
+              if (block.type === 'text') collected += block.text;
+            }
+          } else if (message.type === 'result' && message.subtype !== 'success') {
+            const error = (message as { errors?: { message?: string }[] }).errors?.[0]?.message;
+            throw new Error(error || `Coach agent session ended (${message.subtype})`);
+          }
+        }
+      } finally {
+        input.signal.removeEventListener('abort', onAbort);
+      }
+
+      const text = sawStream ? streamed : collected;
+      if (!text.trim()) throw new Error('Coach model returned an empty reply');
+      return text;
+    },
+  };
+}
