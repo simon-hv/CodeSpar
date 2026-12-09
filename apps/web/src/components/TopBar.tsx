@@ -1,30 +1,66 @@
-const buttonBase = 'rounded px-3 py-1 text-xs font-medium transition-colors';
+import type { ReactNode } from 'react';
+import { navigate } from '../lib/router';
 
-export function TopBar() {
+const buttonBase =
+  'rounded px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40';
+
+export interface TopBarProps {
+  title: string;
+  timer?: ReactNode;
+  onBrief?: () => void;
+  onCoach?: () => void;
+  onEnd?: () => void;
+  ending?: boolean;
+  ended?: boolean;
+}
+
+export function TopBar({ title, timer, onBrief, onCoach, onEnd, ending, ended }: TopBarProps) {
   return (
     <header className="flex h-10 shrink-0 items-center gap-4 border-b border-ide-border bg-ide-bar px-4">
-      <span className="text-sm font-semibold text-white">mock-coding</span>
+      <a
+        href="/"
+        onClick={(e) => {
+          e.preventDefault();
+          navigate('/');
+        }}
+        className="text-sm font-semibold text-white hover:underline"
+      >
+        mock-coding
+      </a>
       <span className="text-ide-muted">·</span>
       <h1 className="truncate text-sm text-ide-text" data-testid="problem-title">
-        No problem loaded
+        {title}
       </h1>
       <div className="flex-1" />
-      <span
-        className="rounded bg-ide-bg px-2 py-0.5 font-mono text-sm tabular-nums text-ide-text"
-        title="Session timer"
-        data-testid="timer"
-      >
-        45:00
-      </span>
-      <button type="button" className={`${buttonBase} bg-ide-panel hover:bg-ide-border`}>
-        Brief
-      </button>
-      <button type="button" className={`${buttonBase} bg-ide-panel hover:bg-ide-border`}>
-        Coach
-      </button>
-      <button type="button" className={`${buttonBase} bg-red-700 text-white hover:bg-red-600`}>
-        End
-      </button>
+      {timer}
+      {onBrief && (
+        <button
+          type="button"
+          onClick={onBrief}
+          className={`${buttonBase} bg-ide-panel hover:bg-ide-border`}
+        >
+          Brief
+        </button>
+      )}
+      {onCoach && (
+        <button
+          type="button"
+          onClick={onCoach}
+          className={`${buttonBase} bg-ide-panel hover:bg-ide-border`}
+        >
+          Coach
+        </button>
+      )}
+      {onEnd && (
+        <button
+          type="button"
+          onClick={onEnd}
+          disabled={ending || ended}
+          className={`${buttonBase} bg-red-700 text-white hover:bg-red-600`}
+        >
+          {ended ? 'Ended' : ending ? 'Ending…' : 'End'}
+        </button>
+      )}
     </header>
   );
 }

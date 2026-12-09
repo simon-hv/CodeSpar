@@ -26,3 +26,51 @@ body {
   min-width: 1024px;
   overflow: hidden;
 }
+
+/* Brief (react-markdown output). */
+.markdown h1 {
+  @apply mt-2 mb-3 text-xl font-semibold text-white;
+}
+.markdown h2 {
+  @apply mt-5 mb-2 text-base font-semibold text-white;
+}
+.markdown h3 {
+  @apply mt-4 mb-2 text-sm font-semibold text-white;
+}
+.markdown p {
+  @apply my-2;
+}
+.markdown ul {
+  @apply my-2 list-disc pl-5;
+}
+.markdown ol {
+  @apply my-2 list-decimal pl-5;
+}
+.markdown li {
+  @apply my-0.5;
+}
+.markdown a {
+  @apply text-sky-400 underline;
+}
+.markdown code {
+  @apply rounded bg-ide-panel px-1 py-0.5 font-mono text-[0.85em] text-amber-200;
+}
+.markdown pre {
+  @apply my-3 overflow-auto rounded bg-ide-panel p-3;
+}
+.markdown pre code {
+  @apply bg-transparent p-0 text-ide-text;
+}
+.markdown blockquote {
+  @apply my-2 border-l-2 border-ide-border pl-3 text-ide-muted;
+}
+.markdown table {
+  @apply my-3 border-collapse text-xs;
+}
+.markdown th,
+.markdown td {
+  @apply border border-ide-border px-2 py-1 text-left;
+}
+.markdown hr {
+  @apply my-4 border-ide-border;
+}

@@ -31,4 +31,13 @@ self.MonacoEnvironment = {
   },
 };
 
+// Only open files are Monaco models, so cross-file imports can't resolve: keep syntax errors,
+// drop semantic diagnostics (otherwise every import is underlined red).
+for (const defaults of [
+  monaco.typescript.typescriptDefaults,
+  monaco.typescript.javascriptDefaults,
+]) {
+  defaults.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: false });
+}
+
 loader.config({ monaco });

@@ -1,15 +1,45 @@
-import { useState } from 'react';
+import type { RunCommandName } from '@mock-coding/shared';
+import type { ReactNode } from 'react';
 import { BOTTOM_TABS, type BottomTab } from './bottomTabs';
 
-const PLACEHOLDERS: Record<BottomTab, string> = {
-  Terminal: 'Terminal (xterm) will attach to the session container here.',
-  Output: 'Run / Test output will stream here.',
-  Brief: 'The problem brief will be shown here.',
-  Coach: 'Coach hints will appear here.',
-};
+export interface RunState {
+  /** Command currently streaming, if any. */
+  running: RunCommandName | null;
+  /** Short status of the last finished run (e.g. "test: exit 1 · 4.2 s"). */
+  lastResult?: { text: string; ok: boolean };
+}
 
-export function BottomPanel() {
-  const [tab, setTab] = useState<BottomTab>('Terminal');
+export interface BottomPanelProps {
+  tab: BottomTab;
+  onTabChange: (tab: BottomTab) => void;
+  /** Every panel stays mounted (terminal scrollback, output); only the active one is shown. */
+  panels: Record<BottomTab, ReactNode>;
+  run: RunState;
+  /** `run` is optional in the manifest; Test always exists. */
+  canRun: boolean;
+  onRun: (command: RunCommandName) => void;
+  onStop: () => void;
+  disabled?: boolean;
+}
+
+export function BottomPanel(props: BottomPanelProps) {
+  const { tab, run } = props;
+  const runButton = (command: RunCommandName, label: string, primary: boolean) => {
+    const isRunning = run.running === command;
+    return (
+      <button
+        type="button"
+        disabled={props.disabled || (command === 'run' && !props.canRun)}
+        title={command === 'run' && !props.canRun ? 'This problem has no run command' : undefined}
+        onClick={() => (isRunning ? props.onStop() : props.onRun(command))}
+        className={`rounded px-2 py-0.5 text-xs text-white disabled:cursor-not-allowed disabled:opacity-40 ${
+          isRunning ? 'bg-red-700 hover:bg-red-600' : primary ? 'bg-ide-accent' : 'bg-ide-border'
+        }`}
+      >
+        {isRunning ? `■ Stop ${command}` : label}
+      </button>
+    );
+  };
 
   return (
     <section className="flex h-full flex-col bg-ide-bg" aria-label="Bottom panel">
@@ -20,9 +50,11 @@ export function BottomPanel() {
               key={t}
               type="button"
               role="tab"
+              id={`bottom-tab-${t}`}
               aria-selected={tab === t}
-              onClick={() => setTab(t)}
-              className={`px-2 py-1 text-[11px] font-semibold uppercase tracking-wider ${
+              aria-controls={`bottom-panel-${t}`}
+              onClick={() => props.onTabChange(t)}
+              className={`px-2 py-1 text-[11px] font-semibold tracking-wider uppercase ${
                 tab === t
                   ? 'border-b border-white text-white'
                   : 'text-ide-muted hover:text-ide-text'
@@ -33,16 +65,29 @@ export function BottomPanel() {
           ))}
         </div>
         <div className="flex-1" />
-        <button type="button" className="rounded bg-ide-accent px-2 py-0.5 text-xs text-white">
-          ▶ Run
-        </button>
-        <button type="button" className="rounded bg-ide-border px-2 py-0.5 text-xs text-white">
-          Test
-        </button>
+        {run.lastResult && !run.running && (
+          <span
+            className={`mr-2 text-xs ${run.lastResult.ok ? 'text-green-400' : 'text-red-400'}`}
+            data-testid="run-result"
+          >
+            {run.lastResult.text}
+          </span>
+        )}
+        {runButton('run', '▶ Run', true)}
+        {runButton('test', 'Test', false)}
       </div>
-      <div role="tabpanel" className="flex-1 overflow-auto p-3 font-mono text-xs text-ide-muted">
-        {PLACEHOLDERS[tab]}
-      </div>
+      {BOTTOM_TABS.map((t) => (
+        <div
+          key={t}
+          role="tabpanel"
+          id={`bottom-panel-${t}`}
+          aria-labelledby={`bottom-tab-${t}`}
+          hidden={tab !== t}
+          className="min-h-0 flex-1 overflow-auto"
+        >
+          {props.panels[t]}
+        </div>
+      ))}
     </section>
   );
 }
