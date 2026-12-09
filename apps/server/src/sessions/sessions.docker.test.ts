@@ -60,7 +60,25 @@ describe.skipIf(!enabled)('session runner (docker)', () => {
     await writeSessionFixture(path.join(tmp, 'problems'), 'docker-fixture', {
       run: 'echo started; sleep 300',
     });
-    app = await buildApp({}, { problemRoots: roots(), sessions: { dataDir } });
+    app = await buildApp(
+      {},
+      {
+        problemRoots: roots(),
+        sessions: { dataDir },
+        // The end-of-session debrief runs on End; use an instant fake coach so the runner
+        // tests stay fast and never call a real model.
+        coach: {
+          createProvider: () => ({
+            id: 'api-key',
+            async stream() {
+              return 'not a debrief';
+            },
+          }),
+          observer: { everyNEvents: 1e9, everyMMinutes: 1e9, pollIntervalMs: 1e9 },
+        },
+        debrief: { maxRepairs: 0, timeoutMs: 5_000, gradingTimeoutMs: 5_000 },
+      },
+    );
     await app.ready();
   }, 300_000);
 
