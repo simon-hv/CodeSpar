@@ -1,0 +1,183 @@
+# mock-coding — spec v1
+
+A web app to practise **AI-assisted live-coding interviews**: a small project with planted
+bugs plus a small feature to add, solved in an IDE-like UI with an AI agent, while a hidden
+**coach** (LLM-as-judge) watches the session, gives hints on demand (never the solution) and
+writes a graded debrief at the end. Problems are reusable packages in any language, and can be
+generated from a job offer.
+
+Single user (Simon), hosted on his Raspberry Pi 5 (arm64, 8 GB, 16 KB page kernel), reached
+over Tailscale at `https://mock-coding.lab.simon-hv.dev` (Launchpad router → NPM wildcard).
+
+## 1. Layout
+
+```
+┌───────────────────────────────────────────────────────────────────────┐
+│ Top bar: problem title · timer (45/60 min) · Brief · Coach · End      │
+├──────────┬─────────────────────────────────────┬──────────────────────┤
+│ File     │ Editor (Monaco, tabs, save)         │ Agent panel          │
+│ tree     │                                     │ (chat, streaming,    │
+│          │                                     │  tool calls, diffs   │
+│          ├─────────────────────────────────────┤  to accept/reject)   │
+│          │ Bottom: Terminal (xterm) · Run/Test │                      │
+│          │ buttons · Brief tab · Coach tab     │                      │
+└──────────┴─────────────────────────────────────┴──────────────────────┘
+```
+
+All panes resizable (react-resizable-panels). Desktop only (it is an IDE); no mobile layout.
+
+## 2. Stack
+
+- pnpm monorepo, TypeScript strict everywhere.
+  - `apps/web` — Vite + React, Monaco (`@monaco-editor/react`), xterm.js, TanStack Query,
+    Tailwind. Vite dev server proxies `/api` and `/ws` to the server (one origin).
+  - `apps/server` — Fastify + `@fastify/websocket`, `dockerode`, zod.
+  - `packages/shared` — zod schemas + types shared by web and server (problem manifest,
+    session events, API payloads).
+- Tests: vitest (unit), plus server integration tests that hit a real Docker daemon
+  (tagged, skippable when Docker is absent).
+- Ports (Launchpad block 314xx): web `31411`, server `31412`.
+- Data dir: `data/` at repo root (gitignored) — `data/sessions/<id>/`, `data/problems/`
+  (generated problems), `data/settings.json` (mode 600).
+
+## 3. Problem package
+
+A problem is a folder. Seed problems live in `problems/<slug>/` (committed); generated ones in
+`data/problems/<slug>/` (gitignored so Simon does not spoil them by browsing the repo).
+
+```
+<slug>/
+  problem.yaml        manifest (schema in packages/shared)
+  brief.md            what the candidate sees: context, task, constraints (no bug list!)
+  workspace/          starting code given to the candidate (bugs included)
+  Dockerfile          optional; else `runtime.image` is used
+  hidden/
+    tests/            extra tests copied into the container only for grading
+    solution.patch    reference fix (bugs + feature), applies on workspace/
+    notes.md          interviewer notes: intent, traps, what good looks like
+```
+
+`problem.yaml` (sketch):
+
+```yaml
+id: payments-ledger-ts
+title: Ledger reconciliation service
+language: typescript
+difficulty: medium          # easy | medium | hard
+duration_minutes: 50
+company_context: "Fintech, B2B payments"   # optional, filled by the generator
+runtime:
+  image: node:22-bookworm-slim   # or `dockerfile: Dockerfile`
+  setup: pnpm install --frozen-lockfile    # run at image build, NOT in the session
+  network: none                            # session containers are offline by default
+commands:                    # buttons in the bottom bar
+  test: pnpm test
+  run: pnpm start
+agent:
+  mode: edit                 # edit = agent may propose file edits + commands
+                             # chat = read-only assistant (some interviews forbid editing agents)
+bugs:                        # HIDDEN — never sent to the browser nor to the candidate's agent
+  - id: off-by-one-pagination
+    location: src/ledger/paginate.ts
+    symptom: "last page drops one entry"
+    hints:                   # escalating ladder, coach picks the level
+      - "Look at what happens at boundaries of the list."
+      - "The pagination tests only fail on the last page."
+      - "Check the slice end index in paginate.ts."
+feature:
+  summary: "Add currency conversion to the report endpoint"
+  acceptance: ["..."]
+rubric:                      # optional overrides of the default rubric weights
+  agent_usage: 0.3
+```
+
+Rules:
+- Everything under `hidden/` and the `bugs`, `feature.acceptance` (beyond the brief),
+  `rubric` fields stays server-side. The API exposes a `PublicProblem` projection only.
+- A problem is **valid** only if, in Docker: the visible tests run; at least one fails on the
+  pristine workspace; after `solution.patch` all visible + hidden tests pass. A `validate`
+  CLI checks this (also used by the generator).
+- Target: 2–4 bugs of varied kinds (logic, async/race, data/edge case, wrong assumption about
+  an API) + one feature, solvable in 45–60 min by a senior with an agent; codebase small
+  enough to read (≈ 10–25 files, ≈ 500–1500 LOC), realistic (not a toy kata).
+
+## 4. Session runner (Docker)
+
+- `POST /api/sessions {problemId}` → copies `workspace/` into `data/sessions/<id>/workspace`,
+  builds (cached) the problem image, starts one container: workspace bind-mounted at
+  `/workspace`, `--network none` (unless the manifest says otherwise), memory/CPU/pids limits,
+  non-root user, label `mock-coding.session=<id>`. Hidden files are never mounted.
+- Terminal: `docker exec` with TTY streamed over `/ws/sessions/<id>/terminal` to xterm
+  (resize supported). The Run/Test buttons run manifest commands in a new exec and stream
+  output into the bottom panel.
+- Files: tree/read/write API on the host side of the bind mount, path-traversal safe;
+  a watcher pushes changes (from the terminal or the agent) to the editor.
+- Lifecycle: idle TTL + explicit End; on server start, reap orphan containers by label.
+- arm64 + 16 KB pages: use official `node`/`python` images (no jemalloc-based images).
+
+## 5. Event log
+
+Every meaningful action is appended to `data/sessions/<id>/events.jsonl` with a timestamp:
+file opened/saved (with diff), terminal command typed (input line) and its exit/output tail,
+Run/Test clicks with result, agent prompt, agent response, agent tool calls, diff
+proposed/accepted/rejected (+ time spent before deciding), coach hint requested/given, brief
+opened, session start/end. Schema in `packages/shared`. This log is the coach's only input.
+
+## 6. Agent panel (the candidate's assistant)
+
+- Providers behind one interface:
+  - **Anthropic API key** (Messages API, streaming, tool use). Key entered in Settings,
+    stored in `data/settings.json` (600), never returned to the browser.
+  - **Claude subscription** via the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`),
+    using the `claude` CLI login already present on the Pi. Built-in SDK tools are disabled;
+    our tools are exposed through an in-process MCP server so the agent only touches the
+    session container.
+- Tools (both providers): `list_files`, `read_file`, `grep`, and in `edit` mode
+  `propose_edit` (shown as a diff, the candidate accepts/rejects) and `run_command`
+  (candidate approves; runs in the container; output returned). `chat` mode: read tools only.
+- Model selectable in Settings. The agent gets the brief + open file as context but never
+  hidden data. It behaves like a normal coding assistant (it is not the coach).
+
+## 7. Coach (LLM-as-judge)
+
+- Input: brief, hidden manifest data (bugs, hints, notes), the event log, current diff vs
+  the pristine workspace. Same provider settings as the agent (separate system prompt).
+- **On demand** ("Coach" button, optional question): returns a short hint. Escalation: each
+  further request on the same topic climbs the hint ladder; it may comment on process
+  ("you changed code before reproducing the bug", "you accepted that diff in 4 s without
+  reading it"). **Never** gives code or the exact fix — enforced by the prompt plus an output
+  check (reject/regenerate if the reply contains code blocks or patches matching the
+  solution).
+- **Silent observer**: every N events or minutes, writes private notes to
+  `coach-notes.jsonl` (used by the debrief, not shown live).
+- **Debrief** (End or timer): runs visible + hidden tests in the container, then produces a
+  report: bugs found/fixed, feature status, test results, timeline highlights, and scores
+  (1–5 + justification) on the default rubric:
+  1. Problem understanding & exploration before editing
+  2. Debugging method (reproduce → hypothesis → verify)
+  3. Agent usage: context given, precise prompts, critical review of agent output,
+     not blindly accepting, delegating the right things
+  4. Verification (tests run, edge cases, regressions)
+  5. Code quality of the final diff
+  6. Time management
+  Plus 3 concrete things to do better next time. Reports kept in a Sessions history page.
+
+## 8. Problem generator
+
+- Input: a job offer URL or pasted text (+ optional target language/difficulty/duration).
+- Steps: extract company, product, stack, seniority → pick a realistic mini-domain from the
+  company's business → generate the package (workspace, brief, tests, hidden tests,
+  solution.patch, bugs with hint ladders, notes) → run `validate` in Docker and iterate until
+  valid (max N rounds) → save to `data/problems/<slug>/`.
+- Exposed as a CLI (`pnpm generate --offer <url|file>`) and a UI form (job runs on the server,
+  progress streamed). Generation never shows the bugs to the user in the UI.
+
+## 9. Security
+
+- Tailnet-only app, single user; still: no host shell (the terminal is a container exec),
+  container limits, offline containers, path-safe file API, secrets server-side only.
+- Never read or print dotenv files (agent hook blocks it). Settings live in `data/settings.json`.
+
+## 10. Out of scope (v1)
+
+Voice "thinking aloud" (STT), multi-user, mobile layout, other LLM vendors.
