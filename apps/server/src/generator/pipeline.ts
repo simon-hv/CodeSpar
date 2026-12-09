@@ -298,17 +298,47 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
     brief: '',
     notes: '',
   };
+
+  /**
+   * The brief is served to the candidate, so it must not carry hidden data: bug ids, hint
+   * ladder entries or giveaway wording. A leak is regenerated instead of shipped.
+   */
+  function briefLeaks(d: ProblemDesign, brief: string): string[] {
+    const flat = brief.replace(/\s+/g, ' ').trim();
+    const leaks: string[] = [];
+    for (const b of d.bugs) {
+      if (flat.includes(b.id)) leaks.push(`bug id ${b.id}`);
+      for (const hint of b.hints) {
+        const h = hint.replace(/\s+/g, ' ').trim();
+        if (h && flat.includes(h)) leaks.push('a hint ladder entry');
+      }
+      if (/\bplanted\b|\bdeliberate(ly)?\b|\bintentional(ly)?\b/i.test(flat))
+        leaks.push('a giveaway word');
+    }
+    return leaks;
+  }
+
   await step('docs', async () => {
     const tree = [...workspaceFiles(state).keys()].sort().join('\n');
-    const { files } = parseFileBlocks(
-      await ask('docs', prompts.docsPrompt(design, template, tree, prefs), 32_000),
-    );
-    const brief = files.get('brief.md');
-    const notes = files.get('notes.md');
-    if (!brief || !notes)
-      throw new GeneratorError('the model did not return brief.md and notes.md');
-    state.brief = brief;
-    state.notes = notes;
+    let feedback: string | undefined;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { files } = parseFileBlocks(
+        await ask('docs', prompts.docsPrompt(design, template, tree, prefs, feedback), 32_000),
+      );
+      const brief = files.get('brief.md');
+      const notes = files.get('notes.md');
+      if (!brief || !notes)
+        throw new GeneratorError('the model did not return brief.md and notes.md');
+      const leaks = briefLeaks(design, brief);
+      if (leaks.length === 0) {
+        state.brief = brief;
+        state.notes = notes;
+        return;
+      }
+      feedback = `your brief.md reveals hidden information (${leaks.join('; ')}). Rewrite it so it only describes symptoms and the feature: never bug ids, hint ladders, file-level causes or grading internals.`;
+      log(`docs: brief leaked hidden info: ${leaks.join('; ')}`);
+    }
+    throw new GeneratorError('the brief still reveals hidden information after 2 attempts');
   });
 
   // 8–9. Assemble, validate in Docker, repair (max N rounds).

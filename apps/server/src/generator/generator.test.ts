@@ -7,6 +7,7 @@ import { GenerateEvent, ProblemManifest } from '@mock-coding/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { ValidationReport } from '../problems/validate.js';
+import type { CompletionRequest } from '../llm/provider.js';
 import { calibrate } from './calibration.js';
 import { designIssues, ProblemDesign } from './design.js';
 import { extractJson, parseFileBlocks, safeRelPath } from './fileBlocks.js';
@@ -247,6 +248,45 @@ describe('generateProblem (fake provider, fake validator)', () => {
     expect(await readFile(path.join(dir, 'hidden', 'notes.md'), 'utf8')).toContain(CANARY.notes);
     const brief = await readFile(path.join(dir, 'brief.md'), 'utf8');
     for (const canary of Object.values(CANARY)) expect(brief).not.toContain(canary);
+  });
+
+  it('regenerates a brief that leaks hidden data instead of saving it', async () => {
+    class LeakyFirstDocs extends FakeProvider {
+      docsCalls = 0;
+      override async complete(req: CompletionRequest): Promise<string> {
+        if (req.prompt.startsWith('Write the candidate brief')) {
+          this.docsCalls += 1;
+          if (this.docsCalls === 1)
+            return `<<<FILE brief.md>>>
+# Invoice reminders
+Bug ${CANARY.bugId} breaks addCents.
+<<<END FILE>>>
+<<<FILE notes.md>>>
+interviewer notes
+<<<END FILE>>>`;
+          return '<<<FILE brief.md>>>\n# Invoice reminders\nSome customers report wrong totals.\n<<<END FILE>>>\n<<<FILE notes.md>>>\ninterviewer notes\n<<<END FILE>>>';
+        }
+        return super.complete(req);
+      }
+    }
+
+    const provider = new LeakyFirstDocs();
+    const result = await generateProblem({
+      offer: { text: OFFER_TEXT },
+      provider,
+      root,
+      emit: () => undefined,
+      validate: async () => report(true),
+    });
+
+    expect(result).toMatchObject({ valid: true, problemId: 'invoice-reminders-ts' });
+    expect(provider.docsCalls).toBe(2);
+    const brief = await readFile(
+      path.join(root, 'data', 'problems', 'invoice-reminders-ts', 'brief.md'),
+      'utf8',
+    );
+    expect(brief).not.toContain(CANARY.bugId);
+    expect(brief).toContain('wrong totals');
   });
 
   it('gives up after maxRounds without saving', async () => {

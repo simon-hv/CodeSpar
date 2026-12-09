@@ -194,6 +194,7 @@ export function docsPrompt(
   t: LanguageTemplate,
   workspaceTree: string,
   prefs: Prefs,
+  feedback?: string,
 ): string {
   return `Write the candidate brief and the interviewer notes for this exercise.
 
@@ -220,6 +221,7 @@ Test command: ${t.commands(d.package_name).test}. Duration: ${prefs.durationMinu
    signals of strong vs weak AI usage.
 
 ${FILE_FORMAT}
+${feedback ? `\nYour previous brief was rejected: ${feedback}\n` : ''}
 (paths: exactly "brief.md" and "notes.md")`;
 }
 
