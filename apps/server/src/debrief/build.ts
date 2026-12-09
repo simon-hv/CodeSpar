@@ -6,13 +6,81 @@ import type { ProcessSnapshot } from '../coach/context.js';
 /**
  * The public projection of a report. Everything hidden (bug ids/locations/symptoms/hints, the
  * hidden acceptance criteria, the reference solution, interviewer notes and hidden-test output)
- * is dropped, and any leftover occurrence of a hidden literal in public text is redacted — so a
- * careless coach reply cannot leak through the report page.
+ * is dropped; bug evidence is withheld entirely because free text can paraphrase a hidden
+ * location/symptom. Any leftover occurrence of a hidden literal or its path/function components
+ * in public text is redacted — so a careless coach reply cannot leak through the report page.
  */
 
 function clock(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toISOString().slice(11, 19);
+}
+
+/**
+ * Inflection variants of an identifier, so a paraphrase such as "doubling" or "doubled"
+ * still matches the hidden function name "double".
+ */
+function identifierVariants(name: string): string[] {
+  const variants = new Set([name]);
+  const add = (value: string) => {
+    if (value.length >= 4 && value !== name) variants.add(value);
+  };
+  add(`${name}s`);
+  if (!name.endsWith('e') && !name.endsWith('y')) add(`${name}es`);
+  add(`${name}er`);
+  add(`${name}ers`);
+  if (name.endsWith('y') && name.length > 4 && /[^aeiou]y$/.test(name)) {
+    const base = `${name.slice(0, -1)}i`;
+    add(`${base}d`);
+    add(`${base}ng`);
+    add(`${base}es`);
+  } else if (name.endsWith('e')) {
+    add(`${name}d`);
+    add(`${name.slice(0, -1)}ing`);
+  } else {
+    add(`${name}ed`);
+    add(`${name}ing`);
+  }
+  return [...variants];
+}
+
+/**
+ * The parts of a manifest location that can appear separately in coach prose:
+ * "src/calc.py (add)" also hides "calc.py" and, in a location-like context, "add";
+ * which a coach may paraphrase without quoting the full string. Function names get
+ * their inflection variants so "the doubling function" still matches "double".
+ */
+function locationComponents(location: string): string[] {
+  const out = new Set<string>();
+  const full = location.trim();
+  if (!full) return [];
+  out.add(full);
+
+  const paren = full.match(/\(([^()]*)\)\s*$/);
+  const head = paren ? full.slice(0, paren.index!).trim() : full;
+  const funcs = paren ? (paren[1] ?? '').split(/[,/&]|\band\b/i) : [];
+
+  // Support "path:function" as well as "path (function)".
+  const colon = head.lastIndexOf(':');
+  const path = colon > 0 ? head.slice(0, colon) : head;
+  if (colon > 0) {
+    const after = head.slice(colon + 1).trim();
+    if (/^[A-Za-z_$][\w$]*$/.test(after) && after.length >= 4) {
+      for (const variant of identifierVariants(after)) out.add(variant);
+    }
+  }
+
+  const segments = path.split(/[/\\]/).filter(Boolean);
+  const fileName = segments.at(-1) ?? '';
+  if (fileName.includes('.') && fileName.length >= 4) out.add(fileName);
+
+  for (const raw of funcs) {
+    const name = raw.trim();
+    if (/^[A-Za-z_$][\w$]*$/.test(name) && name.length >= 4) {
+      for (const variant of identifierVariants(name)) out.add(variant);
+    }
+  }
+  return [...out];
 }
 
 /** Collects every hidden string that must never appear in a public report field. */
@@ -32,7 +100,7 @@ export function hiddenLiterals(
   };
   for (const bug of problem.bugs) {
     literals.add(bug.id);
-    add(bug.location);
+    for (const component of locationComponents(bug.location)) literals.add(component);
     add(bug.symptom);
     for (const hint of bug.hints) add(hint, 8);
   }
@@ -41,9 +109,37 @@ export function hiddenLiterals(
   add(notes, 12);
   for (const file of hiddenTestFiles) {
     literals.add(file);
-    add(file.split('/').pop(), 6);
+    const base = file.split('/').pop() ?? file;
+    literals.add(base);
+    const dot = base.lastIndexOf('.');
+    if (dot > 0) {
+      const stem = base.slice(0, dot);
+      if (stem.length >= 4) literals.add(stem);
+    }
   }
   return [...literals].sort((a, b) => b.length - a.length);
+}
+
+const SHORT_IDENTIFIER_CONTEXT =
+  /\b(?:function|method|procedure|logic|code|path|file|module|handler|implementation|behavior|behaviour|routine|helper|utility|bug)\b/i;
+
+/**
+ * Short identifiers ("add") would be redacted inside ordinary words ("added") if we used
+ * plain substring replacement, so they only count when they appear in a location-like
+ * context ("the add function").
+ */
+function redactShortIdentifiers(text: string, literals: string[]): string {
+  let out = text;
+  for (const literal of literals) {
+    if (literal.length >= 4) continue;
+    const escaped = literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`\\b${escaped}\\b`, 'gi');
+    out = out.replace(pattern, (match, offset: number, whole: string) => {
+      const window = whole.slice(Math.max(0, offset - 60), offset + match.length + 60);
+      return SHORT_IDENTIFIER_CONTEXT.test(window) ? '[redacted]' : match;
+    });
+  }
+  return out;
 }
 
 /** Replaces hidden literals in `text` (longest first, exact substrings). */
@@ -53,7 +149,7 @@ export function redactText(text: string, literals: string[]): string {
     if (literal.length < 4) continue;
     out = out.split(literal).join('[redacted]');
   }
-  return out;
+  return redactShortIdentifiers(out, literals);
 }
 
 export function publicTests(tests: DebriefTests): PublicDebriefReport['tests'] {
@@ -145,10 +241,7 @@ export function publicReport(
     endedAt: report.endedAt,
     durationMs: report.durationMs,
     tests: publicTests(report.tests),
-    bugs: (report.bugs ?? []).map((bug) => ({
-      status: bug.status,
-      evidence: redact(bug.evidence),
-    })),
+    bugs: (report.bugs ?? []).map((bug) => ({ status: bug.status })),
     feature: {
       status: report.feature.status,
       summary: redact(report.feature.summary),

@@ -74,7 +74,7 @@ const publicReport = (over: Partial<PublicDebriefReport> = {}): PublicDebriefRep
       graded: { ran: true, exitCode: 1, durationMs: 2000, passed: false, outputAvailable: false },
       hiddenTestsCopied: true,
     },
-    bugs: [{ status: 'fixed', evidence: 'Fixed the off-by-one in the counter.' }],
+    bugs: [{ status: 'fixed' }],
     feature: { status: 'implemented', summary: 'Added the summary command.' },
     timeline: ['[redacted]', '[redacted]', '[redacted]'],
     scores: publicScores,
@@ -158,7 +158,9 @@ describe('ReportPage', () => {
 
     expect(await screen.findByText('Fixture problem')).toBeTruthy();
     expect(screen.getByText('Overall 4/5')).toBeTruthy();
-    expect(screen.getByText('Fixed the off-by-one in the counter.')).toBeTruthy();
+    // Public projection: bug evidence is withheld (statuses only); the full report has it.
+    expect(screen.getByText('Details are available after revealing the solution.')).toBeTruthy();
+    expect(screen.queryByText('Fixed the off-by-one in the counter.')).toBeNull();
     expect(screen.getByText('Added the summary command.')).toBeTruthy();
     expect(screen.getByText('Debugging')).toBeTruthy();
     // Public projection: the coach prose is redacted, not leaked.

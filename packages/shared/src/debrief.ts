@@ -180,7 +180,12 @@ export type DebriefReport = z.infer<typeof DebriefReport>;
 
 export const PublicBugFinding = z.object({
   status: BugFixStatus,
-  evidence: z.string().min(1),
+  /**
+   * The coach's evidence is withheld from the public projection: free text can paraphrase a
+   * hidden location or symptom, which substring redaction cannot guarantee. The full report
+   * (behind "Show solution") carries the evidence.
+   */
+  evidence: z.string().min(1).optional(),
 });
 export type PublicBugFinding = z.infer<typeof PublicBugFinding>;
 
@@ -230,7 +235,7 @@ export const PublicDebriefReport = z.strictObject({
   endedAt: z.string(),
   durationMs: z.number().int().nonnegative(),
   tests: PublicTests,
-  /** In manifest order, without hidden ids/locations: which seeded bugs were fixed. */
+  /** In manifest order, without hidden ids/locations or free-text evidence: which bugs were fixed. */
   bugs: z.array(PublicBugFinding),
   feature: z.object({
     status: FeatureStatus,

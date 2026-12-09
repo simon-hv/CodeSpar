@@ -226,7 +226,9 @@ function Bugs({ bugs, fullBugs }: { bugs: PublicBugFinding[]; fullBugs?: BugFind
               )}
             </div>
             <p className="mt-2 text-sm text-ide-text">
-              {fullBugs?.[index]?.evidence ?? bug.evidence}
+              {fullBugs?.[index]?.evidence ??
+                bug.evidence ??
+                'Details are available after revealing the solution.'}
             </p>
           </li>
         ))}

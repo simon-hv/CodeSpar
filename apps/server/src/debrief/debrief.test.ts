@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -43,6 +43,110 @@ const DEBRIEF_JSON = {
   ],
   improvements: ['Reproduce before editing', 'Check edge cases yourself', 'Keep the diff focused'],
 };
+
+const PARAPHRASE_BUG_ID = `${CANARY}-paraphrase`;
+
+/** A report whose coach prose paraphrases the hidden location/symptom in every free-text field. */
+const PARAPHRASE_DEBRIEF = {
+  bugs: [
+    {
+      id: PARAPHRASE_BUG_ID,
+      status: 'fixed',
+      evidence:
+        'The bug was in index.js and involved the doubling function returning the wrong value for negative inputs.',
+    },
+  ],
+  feature: { status: 'implemented', summary: 'Added the summary command.' },
+  timeline: [
+    'The fix was applied in index.js and the doubling path now works.',
+    'The double function now passes the visible test.',
+    'The candidate reproduced the failure before editing.',
+  ],
+  scores: [
+    { axis: 'understanding', score: 4, justification: 'The doubling bug was understood quickly.' },
+    { axis: 'debugging', score: 4, justification: 'The candidate isolated the doubling case.' },
+    { axis: 'agent_usage', score: 3, justification: 'The agent made a small, reviewable change.' },
+    {
+      axis: 'verification',
+      score: 4,
+      justification: 'The candidate ran the visible tests after the fix.',
+    },
+    { axis: 'code_quality', score: 4, justification: 'The diff is small and focused.' },
+    {
+      axis: 'time_management',
+      score: 3,
+      justification: 'The candidate finished with time to spare.',
+    },
+  ],
+  improvements: [
+    'Review the doubling logic before editing.',
+    'Write a regression test for the negative input case.',
+    'Keep the diff focused on the offending path.',
+  ],
+};
+
+async function writeParaphraseFixture(root: string): Promise<string> {
+  const dir = path.join(root, 'debrief-paraphrase');
+  await mkdir(path.join(dir, 'workspace'), { recursive: true });
+  await mkdir(path.join(dir, 'workspace/tests'), { recursive: true });
+  await mkdir(path.join(dir, 'hidden/tests'), { recursive: true });
+  await writeFile(
+    path.join(dir, 'problem.yaml'),
+    `
+id: debrief-paraphrase
+title: Paraphrase fixture
+language: javascript
+difficulty: medium
+duration_minutes: 50
+runtime:
+  image: node:22-bookworm-slim
+commands:
+  test: node --test
+  run: node index.js
+agent:
+  mode: edit
+bugs:
+  - id: ${PARAPHRASE_BUG_ID}
+    location: index.js (double)
+    symptom: the doubling function returns the wrong value when the input is negative
+    hints:
+      - start by checking the sign of the input
+feature:
+  summary: Add a summary command
+  acceptance:
+    - the summary command prints the total
+rubric:
+  agent_usage: 0.3
+grading:
+  hidden_tests_dest: tests/hidden
+`,
+  );
+  await writeFile(
+    path.join(dir, 'brief.md'),
+    `# Paraphrase fixture\n\nFix the bug and add the summary command.\n`,
+  );
+  await writeFile(
+    path.join(dir, 'hidden/notes.md'),
+    `# Interviewer notes\n\n${CANARY} interviewer notes: check the sign of the input.\n`,
+  );
+  await writeFile(
+    path.join(dir, 'hidden/solution.patch'),
+    `--- a/index.js\n+++ b/index.js\n@@ -1,3 +1,3 @@\n function double(n) {\n-  return n - 1;\n+  return n * 2;\n }\n# ${CANARY} solution line\n`,
+  );
+  await writeFile(
+    path.join(dir, 'workspace/index.js'),
+    `function double(n) {\n  return n - 1;\n}\n\nmodule.exports = { double };\n`,
+  );
+  await writeFile(
+    path.join(dir, 'workspace/tests/test_double.test.js'),
+    `const test = require('node:test');\nconst assert = require('node:assert');\nconst { double } = require('../index.js');\n\ntest('double', () => assert.strictEqual(double(2), 4));\n`,
+  );
+  await writeFile(
+    path.join(dir, 'hidden/tests/test_hidden.js'),
+    `// ${CANARY} hidden test\ntest('hidden', () => {});\n`,
+  );
+  return dir;
+}
 
 async function writeFixture(root: string): Promise<string> {
   const dir = path.join(root, 'debrief-fixture');
@@ -135,8 +239,8 @@ function gradingBackend(visibleExit = 1, gradedExit = 0): ContainerBackend {
     execStream: async (_containerId, _cmd, env, onOutput) => {
       const command = env.find((line) => line.startsWith('MC_CMD='))?.slice(7) ?? '';
       const graded = workspace
-        ? await access(path.join(workspace, 'tests/hidden/test_hidden.py')).then(
-            () => true,
+        ? await readdir(path.join(workspace, 'tests/hidden'), { withFileTypes: true }).then(
+            (entries) => entries.some((entry) => entry.isFile()),
             () => false,
           )
         : false;
@@ -205,6 +309,16 @@ describe('debrief (SPEC §7)', () => {
     return SessionResponse.parse(res.json()).session.id;
   };
 
+  const createSessionFor = async (problemId: string): Promise<string> => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/sessions',
+      payload: { problemId },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    return SessionResponse.parse(res.json()).session.id;
+  };
+
   const endSession = (id: string) => app.inject({ method: 'POST', url: `/api/sessions/${id}/end` });
 
   const reportPath = (id: string) => path.join(dataDir, 'sessions', id, 'report.json');
@@ -213,6 +327,7 @@ describe('debrief (SPEC §7)', () => {
     tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-debrief-'));
     dataDir = path.join(tmp, 'data');
     await writeFixture(path.join(tmp, 'problems'));
+    await writeParaphraseFixture(path.join(tmp, 'problems'));
   });
 
   afterEach(async () => {
@@ -311,6 +426,48 @@ describe('debrief (SPEC §7)', () => {
     expect(listed?.debrief?.available).toBe(true);
     expect(listed?.debrief?.overallScore).toBe(expected);
     expect(listRes.body).not.toContain(CANARY);
+  });
+
+  it('withholds free-text bug evidence and redacts paraphrased hidden locations', async () => {
+    await build({ replies: [JSON.stringify(PARAPHRASE_DEBRIEF)] });
+    const id = await createSessionFor('debrief-paraphrase');
+    const ended = await endSession(id);
+    expect(ended.statusCode).toBe(200);
+
+    const publicRes = await app.inject({ method: 'GET', url: `/api/sessions/${id}/report` });
+    expect(publicRes.statusCode).toBe(200);
+    const publicReport = PublicDebriefReport.parse(publicRes.json());
+    expect(publicReport.status).toBe('complete');
+    expect(publicReport.bugs).toHaveLength(1);
+    expect(publicReport.bugs[0]?.status).toBe('fixed');
+    // Free-text evidence is withheld: a paraphrase of a hidden location/symptom must not
+    // reach the browser, even though the coach wrote it in the evidence field.
+    expect(publicReport.bugs[0]?.evidence).toBeUndefined();
+
+    const wire = publicRes.body;
+    for (const secret of [
+      PARAPHRASE_BUG_ID,
+      'index.js',
+      'double',
+      'doubling',
+      'The bug was in index.js and involved the doubling function returning the wrong value for negative inputs.',
+      'negative inputs',
+      'start by checking the sign',
+      'the summary command prints the total',
+    ]) {
+      expect(wire).not.toContain(secret);
+    }
+
+    // The full report behind "Show solution" carries the hidden data.
+    const revealRes = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${id}/report?reveal=1`,
+    });
+    expect(revealRes.statusCode).toBe(200);
+    expect(revealRes.body).toContain(PARAPHRASE_BUG_ID);
+    expect(revealRes.body).toContain('index.js (double)');
+    expect(revealRes.body).toContain('doubling');
+    expect(revealRes.body).toContain('negative inputs');
   });
 
   it('writes an unavailable report (no scores) when the coach cannot produce valid JSON', async () => {
