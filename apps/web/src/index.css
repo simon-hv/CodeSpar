@@ -1,0 +1,28 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ide-bg: #1e1e1e;
+  --color-ide-panel: #252526;
+  --color-ide-bar: #2d2d30;
+  --color-ide-border: #3c3c3c;
+  --color-ide-text: #cccccc;
+  --color-ide-muted: #8b8b8b;
+  --color-ide-accent: #0e639c;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  color-scheme: dark;
+  background: var(--color-ide-bg);
+  color: var(--color-ide-text);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  /* Desktop-only IDE: no mobile layout (SPEC §1). */
+  min-width: 1024px;
+  overflow: hidden;
+}
