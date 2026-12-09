@@ -1,0 +1,122 @@
+import { z } from 'zod';
+import { ProblemId } from './problem.js';
+import { FileChangeKind, RunCommandName, SessionEndReason } from './session.js';
+
+/**
+ * Session event log (SPEC §5): one JSON object per line in `data/sessions/<id>/events.jsonl`.
+ * This log is the coach's only input. Server code appends with `logEvent(sessionId, event)`;
+ * `ts` is added by the logger.
+ *
+ * Adding an event type: add a member to `SessionEventBody` (and to `ClientEventBody` only if the
+ * browser may report it).
+ */
+
+const text = z.string();
+
+export const SessionEventBody = z.discriminatedUnion('type', [
+  // ---- lifecycle ----
+  z.object({ type: z.literal('session_start'), problemId: ProblemId, image: z.string() }),
+  z.object({ type: z.literal('session_end'), reason: SessionEndReason }),
+
+  // ---- files ----
+  z.object({ type: z.literal('file_opened'), path: text }),
+  /** Saved through the file API. `diff` is a unified diff vs the previous content. */
+  z.object({
+    type: z.literal('file_saved'),
+    path: text,
+    source: z.enum(['editor', 'agent']),
+    created: z.boolean(),
+    diff: text,
+    /** True when the diff was cut to keep the log small. */
+    diffTruncated: z.boolean(),
+  }),
+  /** Changed outside the file API (terminal, tests, agent command), seen by the watcher. */
+  z.object({ type: z.literal('file_changed'), path: text, kind: FileChangeKind }),
+  z.object({ type: z.literal('brief_opened') }),
+
+  // ---- terminal ----
+  /**
+   * A command line run in the interactive terminal. `exitCode`/`outputTail` are present when the
+   * shell reports them (bash prompt hook); with a plain `sh` only the typed line is known.
+   */
+  z.object({
+    type: z.literal('terminal_command'),
+    terminalId: text,
+    line: text,
+    exitCode: z.number().int().optional(),
+    outputTail: text.optional(),
+  }),
+  z.object({ type: z.literal('terminal_open'), terminalId: text }),
+  z.object({ type: z.literal('terminal_close'), terminalId: text }),
+
+  // ---- Run / Test buttons ----
+  z.object({
+    type: z.literal('run_started'),
+    runId: text,
+    command: RunCommandName,
+    commandLine: text,
+  }),
+  z.object({
+    type: z.literal('run_finished'),
+    runId: text,
+    command: RunCommandName,
+    exitCode: z.number().int().nullable(),
+    durationMs: z.number().int(),
+    timedOut: z.boolean(),
+    cancelled: z.boolean(),
+    outputTail: text,
+  }),
+
+  // ---- candidate's agent (SPEC §6) ----
+  z.object({ type: z.literal('agent_prompt'), text, openFile: text.optional() }),
+  z.object({ type: z.literal('agent_response'), text }),
+  z.object({
+    type: z.literal('agent_tool_call'),
+    callId: text,
+    tool: text,
+    input: z.unknown(),
+    output: text.optional(),
+    isError: z.boolean().optional(),
+  }),
+  z.object({ type: z.literal('diff_proposed'), proposalId: text, path: text, diff: text }),
+  z.object({
+    type: z.literal('diff_decided'),
+    proposalId: text,
+    decision: z.enum(['accepted', 'rejected']),
+    /** Time between the proposal being shown and the decision. */
+    decisionMs: z.number().int(),
+  }),
+  z.object({
+    type: z.literal('command_proposed'),
+    proposalId: text,
+    command: text,
+  }),
+  z.object({
+    type: z.literal('command_decided'),
+    proposalId: text,
+    decision: z.enum(['approved', 'rejected']),
+    decisionMs: z.number().int(),
+  }),
+
+  // ---- coach (SPEC §7) ----
+  z.object({ type: z.literal('coach_hint_requested'), question: text.optional() }),
+  z.object({
+    type: z.literal('coach_hint_given'),
+    hint: text,
+    topic: text.optional(),
+    level: z.number().int().optional(),
+  }),
+]);
+export type SessionEventBody = z.infer<typeof SessionEventBody>;
+export type SessionEventType = SessionEventBody['type'];
+
+/** A stored line of `events.jsonl`. */
+export const SessionEvent = z.intersection(z.object({ ts: z.string() }), SessionEventBody);
+export type SessionEvent = SessionEventBody & { ts: string };
+
+/** Events the browser may report via `POST /api/sessions/:id/events` (UI-only actions). */
+export const ClientEventBody = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('file_opened'), path: z.string().min(1).max(1024) }),
+  z.strictObject({ type: z.literal('brief_opened') }),
+]);
+export type ClientEventBody = z.infer<typeof ClientEventBody>;
