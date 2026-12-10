@@ -1,22 +1,27 @@
-import type { PublicProblem, SessionInfo } from '@mock-coding/shared';
+import type { SessionInfo } from '@mock-coding/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { TopBar } from '../components/TopBar';
+import { useState, type FormEvent } from 'react';
+import { AppShell, Link, SectionHeader } from '../components/AppShell';
+import { ui } from '../components/buttonStyles';
+import { saveOfferDraft } from '../generate/offerDraft';
 import { api } from '../lib/api';
 import { navigate } from '../lib/router';
-
-const DIFFICULTY_CLASS: Record<PublicProblem['difficulty'], string> = {
-  easy: 'bg-green-900 text-green-200',
-  medium: 'bg-amber-900 text-amber-200',
-  hard: 'bg-red-900 text-red-200',
-};
+import { DIFFICULTY_TONE, scoreTone } from '../lib/score';
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-/** Problem picker (PublicProblem only) + running/recent sessions. */
+const formatDate = (iso: string) => {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+/** Problem picker (PublicProblem only), quick generator entry, running/recent sessions. */
 export function HomePage() {
   const queryClient = useQueryClient();
   const problems = useQuery({ queryKey: ['problems'], queryFn: api.problems });
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: api.sessions });
+  const [offer, setOffer] = useState('');
 
   const start = useMutation({
     mutationFn: (problemId: string) => api.createSession(problemId),
@@ -28,139 +33,211 @@ export function HomePage() {
   });
 
   const running = sessions.data?.sessions.filter((s) => s.status === 'running') ?? [];
-  const recent = sessions.data?.sessions.filter((s) => s.status === 'ended').slice(0, 10) ?? [];
+  const recent = sessions.data?.sessions.filter((s) => s.status === 'ended').slice(0, 5) ?? [];
+
+  const generate = (e: FormEvent) => {
+    e.preventDefault();
+    if (offer.trim()) saveOfferDraft(offer);
+    navigate('/generate');
+  };
 
   return (
-    <div className="flex h-full flex-col">
-      <TopBar title="Pick a problem" />
-      <main className="flex-1 overflow-auto">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-8 pt-6">
-          <h1 className="text-lg font-semibold text-white">Interview practice</h1>
-          <button
-            type="button"
-            onClick={() => navigate('/history')}
-            className="rounded border border-ide-border px-3 py-1 text-xs text-white hover:brightness-125"
-          >
-            Sessions history →
-          </button>
-        </div>
-        <div className="mx-auto max-w-5xl space-y-8 px-8 py-6">
-          {running.length > 0 && (
-            <section aria-labelledby="running-heading">
-              <h2 id="running-heading" className="mb-3 text-sm font-semibold text-white">
-                Running sessions
-              </h2>
-              <SessionList sessions={running} action="Resume" />
-            </section>
-          )}
+    <AppShell
+      section="problems"
+      crumb="problems"
+      actions={
+        <Link to="/generate" className={`${ui.primary} hover:no-underline`}>
+          New problem
+        </Link>
+      }
+    >
+      <main className="flex max-w-[960px] flex-col gap-10 px-10 pt-8 pb-12">
+        <section className="flex flex-col gap-2.5">
+          <label htmlFor="quick-offer" className="font-medium text-white">
+            Generate a problem from a job offer
+          </label>
+          <form onSubmit={generate} className="flex gap-2">
+            <input
+              id="quick-offer"
+              value={offer}
+              onChange={(e) => setOffer(e.target.value)}
+              placeholder="Paste an offer URL or its text"
+              className={`${ui.field} h-9 min-w-0 flex-1 px-2.5 font-mono text-xs`}
+            />
+            <button type="submit" className={`${ui.primary} h-9 px-4`}>
+              Generate
+            </button>
+          </form>
+          <span className="text-xs text-ide-muted">
+            Stack and level are read from the offer. You can adjust them on the next screen.
+          </span>
+        </section>
 
-          <section aria-labelledby="problems-heading">
-            <h2 id="problems-heading" className="mb-3 text-sm font-semibold text-white">
-              Problems
-            </h2>
-            {problems.isPending && <p className="text-sm text-ide-muted">Loading problems…</p>}
-            {problems.error && (
-              <p className="text-sm text-red-400">
-                Could not load problems: {errorText(problems.error)}
-              </p>
-            )}
-            {problems.data?.problems.length === 0 && (
-              <p className="text-sm text-ide-muted">No problems yet.</p>
-            )}
-            {start.error && (
-              <p role="alert" className="mb-3 rounded bg-red-950 px-3 py-2 text-sm text-red-300">
-                Could not start the session: {errorText(start.error)}
-              </p>
-            )}
-            <ul className="grid grid-cols-2 gap-4">
-              {problems.data?.problems.map((p) => {
-                const starting = start.isPending && start.variables === p.id;
-                return (
-                  <li
-                    key={p.id}
-                    className="flex flex-col rounded-md border border-ide-border bg-ide-panel p-4"
-                    data-testid="problem-card"
-                  >
-                    <div className="mb-2 flex items-start gap-2">
-                      <h3 className="flex-1 text-base font-semibold text-white">{p.title}</h3>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[11px] uppercase ${DIFFICULTY_CLASS[p.difficulty]}`}
-                      >
-                        {p.difficulty}
-                      </span>
-                    </div>
-                    <p className="mb-3 text-xs text-ide-muted">
-                      {p.language} · {p.durationMinutes} min · agent: {p.agent.mode}
-                      {p.source === 'generated' ? ' · generated' : ''}
-                    </p>
-                    {p.companyContext && (
-                      <p className="mb-3 text-sm text-ide-text">{p.companyContext}</p>
-                    )}
-                    <div className="mt-auto flex justify-end">
-                      <button
-                        type="button"
-                        disabled={start.isPending}
-                        onClick={() => start.mutate(p.id)}
-                        className="rounded bg-ide-accent px-3 py-1 text-xs font-medium text-white hover:brightness-110 disabled:opacity-50"
-                      >
-                        {starting ? 'Starting container…' : 'Start session'}
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+        {running.length > 0 && (
+          <section aria-labelledby="running-heading" className="flex flex-col">
+            <SectionHeader id="running-heading" title="Running sessions" count={running.length} />
+            {running.map((s) => (
+              <div
+                key={s.id}
+                className="flex items-center gap-6 border-b border-ide-border px-2 py-3 hover:bg-ide-hover"
+              >
+                <span className="min-w-0 flex-1 truncate font-medium text-white">
+                  {s.problem?.title ?? s.problemId}
+                </span>
+                <span className="font-mono text-xs text-ide-muted">
+                  started {formatDate(s.createdAt)}
+                </span>
+                <button
+                  type="button"
+                  className={ui.primary}
+                  onClick={() => navigate(`/session/${s.id}`)}
+                >
+                  Resume
+                </button>
+              </div>
+            ))}
           </section>
+        )}
 
-          {recent.length > 0 && (
-            <section aria-labelledby="recent-heading">
-              <h2 id="recent-heading" className="mb-3 text-sm font-semibold text-white">
-                Recent sessions
-              </h2>
-              <SessionList sessions={recent} />
-            </section>
+        <section aria-labelledby="problems-heading" className="flex flex-col">
+          <SectionHeader
+            id="problems-heading"
+            as="h1"
+            title="Problems"
+            count={problems.data?.problems.length}
+          />
+          {problems.isPending && <p className="px-2 py-3 text-ide-muted">Loading problems…</p>}
+          {problems.error && (
+            <p className="px-2 py-3 text-ide-error">
+              Could not load problems: {errorText(problems.error)}
+            </p>
           )}
-        </div>
+          {problems.data?.problems.length === 0 && (
+            <p className="px-2 py-3 text-ide-muted">
+              No problems yet.{' '}
+              <Link to="/generate" className={ui.link}>
+                Generate one
+              </Link>{' '}
+              from a job offer.
+            </p>
+          )}
+          {start.error && (
+            <p
+              role="alert"
+              className="mt-2 border-l-2 border-ide-error bg-ide-panel px-3 py-2 text-ide-error"
+            >
+              Could not start the session: {errorText(start.error)}
+            </p>
+          )}
+          <ul>
+            {problems.data?.problems.map((p) => {
+              const starting = start.isPending && start.variables === p.id;
+              return (
+                <li
+                  key={p.id}
+                  data-testid="problem-card"
+                  className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-ide-border px-2 py-3.5 hover:bg-ide-hover"
+                >
+                  <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1">
+                    <span className="text-sm font-medium text-white">{p.title}</span>
+                    <span className="truncate text-ide-muted" title={p.companyContext}>
+                      {p.companyContext ??
+                        (p.source === 'generated' ? 'generated from a job offer' : 'curated')}
+                    </span>
+                  </div>
+                  <div className="flex gap-4 font-mono text-xs text-[#b5b5b5]">
+                    <span className="w-20">{p.language}</span>
+                    <span className={`w-14 ${DIFFICULTY_TONE[p.difficulty]}`}>{p.difficulty}</span>
+                    <span className="w-12">{p.durationMinutes}m</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={start.isPending}
+                    onClick={() => start.mutate(p.id)}
+                    className={`${ui.secondary} w-36`}
+                  >
+                    {starting ? 'Starting container…' : 'Start session'}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        {recent.length > 0 && (
+          <section aria-labelledby="recent-heading" className="flex flex-col">
+            <SectionHeader id="recent-heading" title="Recent sessions">
+              <Link to="/history" className={`${ui.link} text-xs`}>
+                Show all
+              </Link>
+            </SectionHeader>
+            <RecentTable sessions={recent} />
+          </section>
+        )}
       </main>
-    </div>
+    </AppShell>
   );
 }
 
-function SessionList({ sessions, action }: { sessions: SessionInfo[]; action?: string }) {
+type AxisKey = keyof NonNullable<NonNullable<SessionInfo['debrief']>['axes']>;
+
+const AXES: { key: AxisKey; short: string; title: string }[] = [
+  { key: 'understanding', short: 'Und.', title: 'Understanding' },
+  { key: 'debugging', short: 'Dbg.', title: 'Debugging' },
+  { key: 'agent_usage', short: 'Agent', title: 'Agent usage' },
+];
+
+function RecentTable({ sessions }: { sessions: SessionInfo[] }) {
+  const num = 'px-2 py-2.5 text-right font-mono text-xs';
   return (
-    <ul className="divide-y divide-ide-border rounded-md border border-ide-border bg-ide-panel">
-      {sessions.map((s) => (
-        <li key={s.id} className="flex items-center gap-3 px-4 py-2 text-sm">
-          <span className="flex-1 text-ide-text">{s.problem?.title ?? s.problemId}</span>
-          <span className="text-xs text-ide-muted">
-            {new Date(s.createdAt).toLocaleString()}
-            {s.endReason ? ` · ended (${s.endReason})` : ''}
-          </span>
-          {s.debrief?.available && s.debrief.overallScore !== undefined && (
-            <span className="rounded bg-green-900 px-2 py-0.5 text-xs font-semibold text-green-200">
-              {s.debrief.overallScore}/5
-            </span>
-          )}
-          {s.debrief?.available && (
-            <button
-              type="button"
-              onClick={() => navigate(`/report/${s.id}`)}
-              className="rounded bg-ide-border px-2 py-0.5 text-xs text-white hover:brightness-125"
-            >
-              Report
-            </button>
-          )}
-          {action && (
-            <button
-              type="button"
-              onClick={() => navigate(`/session/${s.id}`)}
-              className="rounded bg-ide-border px-2 py-0.5 text-xs text-white hover:brightness-125"
-            >
-              {action}
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
+    <table className="w-full border-collapse">
+      <thead>
+        <tr className="text-left text-[11px] text-[#8b8b8b]">
+          <th className="px-2 py-2.5 font-medium">Problem</th>
+          <th className="px-2 py-2.5 font-medium">Date</th>
+          {AXES.map((a) => (
+            <th key={a.key} title={a.title} className="px-2 py-2.5 text-right font-medium">
+              {a.short}
+            </th>
+          ))}
+          <th className="px-2 py-2.5 text-right font-medium">Score</th>
+          <th className="px-2 py-2.5" />
+        </tr>
+      </thead>
+      <tbody>
+        {sessions.map((s) => {
+          const d = s.debrief?.available ? s.debrief : undefined;
+          return (
+            <tr key={s.id} className="border-t border-ide-border hover:bg-ide-hover">
+              <td className="px-2 py-2.5 text-white">{s.problem?.title ?? s.problemId}</td>
+              <td className="px-2 py-2.5 font-mono text-xs text-ide-muted">
+                {formatDate(s.endedAt ?? s.createdAt)}
+              </td>
+              {AXES.map((a) => (
+                <td key={a.key} className={num}>
+                  {d?.axes?.[a.key] ?? '–'}
+                </td>
+              ))}
+              <td
+                className={`${num} font-semibold ${d?.overallScore !== undefined ? scoreTone(d.overallScore) : 'text-ide-muted'}`}
+              >
+                {d?.overallScore !== undefined ? `${d.overallScore}/5` : '–'}
+              </td>
+              <td className="px-2 py-2.5 text-right">
+                {d ? (
+                  <Link to={`/report/${s.id}`} className={ui.link}>
+                    Report
+                  </Link>
+                ) : (
+                  <span className="text-xs text-ide-faint" title={s.debrief?.error}>
+                    {s.endReason ? `ended (${s.endReason})` : 'no report'}
+                  </span>
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }

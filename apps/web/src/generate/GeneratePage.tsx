@@ -5,8 +5,19 @@ import {
   type GenerateRequest,
   type GeneratorLanguage,
 } from '@mock-coding/shared';
-import { useEffect, useReducer, useState, type FormEvent } from 'react';
-import { emptyProgress, reduceProgress, STEP_LABELS, type ProgressState } from './progress';
+import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
+import { AppShell, Link } from '../components/AppShell';
+import { ui } from '../components/buttonStyles';
+import { clearOfferDraft, readOfferDraft } from './offerDraft';
+import {
+  currentStage,
+  emptyProgress,
+  formatElapsed,
+  progressFraction,
+  reduceProgress,
+  type LogTone,
+  type ProgressState,
+} from './progress';
 
 type Action = { type: 'reset' } | { type: 'event'; event: GenerateEvent };
 
@@ -14,31 +25,25 @@ function reducer(state: ProgressState, action: Action): ProgressState {
   return action.type === 'reset' ? emptyProgress : reduceProgress(state, action.event);
 }
 
-const input =
-  'w-full rounded border border-ide-border bg-ide-bg px-2 py-1.5 text-sm text-ide-text outline-none focus:border-ide-accent';
-const label = 'mb-1 block text-xs font-semibold uppercase tracking-wider text-ide-muted';
-
 function jobFromUrl(): string | null {
   if (typeof window === 'undefined') return null;
   const id = new URLSearchParams(window.location.search).get('job');
   return id && /^[a-f0-9]{16}$/.test(id) ? id : null;
 }
 
-const ICON = { started: '…', done: '✔', failed: '✘' } as const;
-const ICON_COLOR = {
-  started: 'text-amber-400',
-  done: 'text-emerald-400',
-  failed: 'text-red-400',
-} as const;
+const fieldLabel = 'text-white';
+const select = `${ui.field} w-full px-1.5`;
 
 /**
- * Problem generator form (SPEC §8). Shows only the spoiler-free progress stream: steps, offer
- * analysis, validation checks + calibration flags. Never bugs, tests or solution.
+ * Problem generator (SPEC §8): an editor-like offer pane + settings, then the spoiler-free
+ * progress stream (steps, offer analysis, validation checks + calibration flags). Never bugs,
+ * tests or solution.
  */
 export function GeneratePage() {
-  const [source, setSource] = useState<'url' | 'text'>('url');
-  const [offerUrl, setOfferUrl] = useState('');
-  const [offerText, setOfferText] = useState('');
+  const [draft] = useState(readOfferDraft);
+  const [source, setSource] = useState<'url' | 'text'>(draft?.source ?? 'url');
+  const [offerUrl, setOfferUrl] = useState(draft?.source === 'url' ? draft.value : '');
+  const [offerText, setOfferText] = useState(draft?.source === 'text' ? draft.value : '');
   const [language, setLanguage] = useState<'' | GeneratorLanguage>('');
   const [difficulty, setDifficulty] = useState<'' | Difficulty>('');
   const [duration, setDuration] = useState('');
@@ -47,6 +52,9 @@ export function GeneratePage() {
   const [running, setRunning] = useState(() => jobFromUrl() !== null);
   const [formError, setFormError] = useState<string | null>(null);
   const [progress, dispatch] = useReducer(reducer, emptyProgress);
+
+  // The draft was consumed by the initial state; drop it so a reload starts clean.
+  useEffect(() => clearOfferDraft(), []);
 
   // Follow the job's event stream (replay + live) while a job is selected.
   useEffect(() => {
@@ -97,92 +105,129 @@ export function GeneratePage() {
     if (jobId) await fetch(`/api/generate/jobs/${jobId}/cancel`, { method: 'POST' });
   };
 
-  const lastValidation = progress.validations.at(-1);
+  const startOver = () => {
+    dispatch({ type: 'reset' });
+    setJobId(null);
+    setRunning(false);
+    window.history.replaceState(null, '', '/generate');
+  };
+
+  if (jobId) {
+    return (
+      <AppShell
+        section="generate"
+        crumb={running ? 'generating' : 'generation'}
+        status={
+          running && (
+            <span>You can close this tab. The problem appears in Problems when ready.</span>
+          )
+        }
+      >
+        <ProgressView
+          progress={progress}
+          running={running}
+          onCancel={() => void cancel()}
+          onStartOver={startOver}
+        />
+      </AppShell>
+    );
+  }
 
   return (
-    <div className="h-full overflow-auto">
-      <header className="flex h-10 items-center gap-4 border-b border-ide-border bg-ide-bar px-4">
-        <a href="/" className="text-sm font-semibold text-white hover:underline">
-          mock-coding
-        </a>
-        <span className="text-ide-muted">·</span>
-        <h1 className="text-sm text-ide-text">Generate a problem from a job offer</h1>
-      </header>
-
-      <main className="mx-auto grid max-w-6xl grid-cols-[minmax(0,5fr)_minmax(0,6fr)] gap-6 p-6">
-        <form onSubmit={(e) => void submit(e)} className="space-y-4" aria-label="Generate problem">
-          <div className="flex gap-2" role="radiogroup" aria-label="Offer source">
-            {(['url', 'text'] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                role="radio"
-                aria-checked={source === s}
-                onClick={() => setSource(s)}
-                className={`rounded px-3 py-1 text-xs font-medium ${source === s ? 'bg-ide-accent text-white' : 'bg-ide-panel hover:bg-ide-border'}`}
-              >
-                {s === 'url' ? 'Offer URL' : 'Paste text'}
-              </button>
-            ))}
+    <AppShell section="generate" crumb="new problem">
+      <form
+        onSubmit={(e) => void submit(e)}
+        aria-label="Generate problem"
+        className="flex h-full min-h-[520px]"
+      >
+        <section className="flex min-w-0 flex-[999_1_560px] flex-col border-r border-ide-border">
+          <div
+            role="tablist"
+            aria-label="Offer source"
+            className="flex h-[35px] shrink-0 bg-ide-bar"
+          >
+            {(
+              [
+                ['url', 'offer url'],
+                ['text', 'offer.txt'],
+              ] as const
+            ).map(([s, name]) => {
+              const active = source === s;
+              return (
+                <button
+                  key={s}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSource(s)}
+                  className={`h-[35px] border-t border-r border-r-ide-border px-4 font-mono text-xs ${
+                    active
+                      ? 'border-t-ide-accent bg-ide-bg text-white'
+                      : 'border-t-transparent border-b border-b-ide-border text-ide-muted hover:text-ide-text'
+                  }`}
+                >
+                  {name}
+                </button>
+              );
+            })}
+            <div className="flex-1 border-b border-ide-border" />
           </div>
 
-          {source === 'url' ? (
-            <div>
-              <label htmlFor="offer-url" className={label}>
+          {source === 'text' ? (
+            <OfferEditor value={offerText} onChange={setOfferText} />
+          ) : (
+            <div className="flex flex-1 flex-col gap-2 p-6">
+              <label htmlFor="offer-url" className="font-medium text-white">
                 Job offer URL
               </label>
               <input
                 id="offer-url"
                 type="url"
                 required
+                // Arriving from "+" (or switching to this tab) puts the cursor straight in the field.
+                autoFocus
                 placeholder="https://jobs.example.com/…"
                 value={offerUrl}
                 onChange={(e) => setOfferUrl(e.target.value)}
-                className={input}
+                className={`${ui.field} h-8 max-w-[640px] px-2.5 font-mono text-xs`}
               />
-            </div>
-          ) : (
-            <div>
-              <label htmlFor="offer-text" className={label}>
-                Job offer text
-              </label>
-              <textarea
-                id="offer-text"
-                required
-                minLength={50}
-                rows={14}
-                value={offerText}
-                onChange={(e) => setOfferText(e.target.value)}
-                className={`${input} font-mono text-xs`}
-              />
+              <span className="text-ide-muted">
+                Public job boards and career pages. If the page needs a login, paste the text in
+                offer.txt instead.
+              </span>
             </div>
           )}
+        </section>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="language" className={label}>
+        <aside className="flex min-w-[280px] flex-[1_1_280px] flex-col bg-ide-panel">
+          <div className="flex h-[35px] shrink-0 items-center border-b border-ide-border px-4 text-[11px] font-semibold tracking-[0.8px] text-[#bbbbbb] uppercase">
+            Settings
+          </div>
+          <div className="flex flex-col gap-4 p-4">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="language" className={fieldLabel}>
                 Language
               </label>
               <select
                 id="language"
                 value={language}
                 onChange={(e) => setLanguage(e.target.value as '' | GeneratorLanguage)}
-                className={input}
+                className={select}
               >
                 <option value="">From the offer</option>
                 <option value="typescript">TypeScript</option>
                 <option value="python">Python</option>
               </select>
             </div>
-            <div>
-              <label htmlFor="difficulty" className={label}>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="difficulty" className={fieldLabel}>
                 Difficulty
               </label>
               <select
                 id="difficulty"
                 value={difficulty}
                 onChange={(e) => setDifficulty(e.target.value as '' | Difficulty)}
-                className={input}
+                className={select}
               >
                 <option value="">From seniority</option>
                 <option value="easy">Easy</option>
@@ -190,142 +235,246 @@ export function GeneratePage() {
                 <option value="hard">Hard</option>
               </select>
             </div>
-            <div>
-              <label htmlFor="duration" className={label}>
-                Minutes
+            <div className="flex flex-col gap-1">
+              <label htmlFor="duration" className={fieldLabel}>
+                Duration
               </label>
-              <input
-                id="duration"
-                type="number"
-                min={20}
-                max={120}
-                placeholder="50"
-                value={duration}
-                onChange={(e) => setDuration(e.target.value)}
-                className={input}
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  id="duration"
+                  type="number"
+                  inputMode="numeric"
+                  min={20}
+                  max={120}
+                  placeholder="50"
+                  value={duration}
+                  onChange={(e) => setDuration(e.target.value)}
+                  className={`${ui.field} w-[72px] font-mono text-xs`}
+                />
+                <span className="text-ide-muted">minutes</span>
+              </div>
             </div>
-          </div>
 
-          {formError && (
-            <p role="alert" className="text-sm text-red-400">
-              {formError}
-            </p>
-          )}
-
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              disabled={running}
-              className="rounded bg-ide-accent px-4 py-1.5 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50"
-            >
-              {running ? 'Generating…' : 'Generate'}
-            </button>
-            {running && (
-              <button
-                type="button"
-                onClick={() => void cancel()}
-                className="rounded bg-ide-panel px-4 py-1.5 text-sm hover:bg-ide-border"
-              >
-                Cancel
+            <div className="flex flex-col gap-2.5 border-t border-ide-border pt-4">
+              {formError && (
+                <p role="alert" className="text-ide-error">
+                  {formError}
+                </p>
+              )}
+              <button type="submit" className={`${ui.primary} h-8 w-full`}>
+                Generate
               </button>
-            )}
+              <span className="leading-normal text-ide-muted">
+                Usually 20–60 min (model calls, then Docker validation and up to 4 repair rounds).
+                Runs in the background: you can close this tab.
+              </span>
+            </div>
           </div>
-          <p className="text-xs text-ide-muted">
-            Takes 20–60 min on the Pi (several model calls, then Docker validation and up to 4
-            repair rounds). The progress below never shows bugs, tests or the solution.
-          </p>
-        </form>
+        </aside>
+      </form>
+    </AppShell>
+  );
+}
 
-        <section aria-label="Progress" className="space-y-4 text-sm">
-          {progress.offer && (
-            <div
-              className="rounded border border-ide-border bg-ide-panel p-3"
-              data-testid="offer-summary"
-            >
-              <div className="font-semibold text-white">{progress.offer.company}</div>
-              <div className="text-ide-muted">{progress.offer.product}</div>
-              <div className="mt-2 text-xs">
-                <span className="text-ide-muted">Stack:</span> {progress.offer.stack.join(', ')} ·{' '}
-                <span className="text-ide-muted">Seniority:</span> {progress.offer.seniority}
-              </div>
-              <div className="text-xs">
-                <span className="text-ide-muted">Domain:</span> {progress.offer.domain} ·{' '}
-                <span className="text-ide-muted">Language:</span> {progress.offer.language}
-              </div>
-            </div>
+const MIN_GUTTER_LINES = 30;
+
+/**
+ * Textarea with an editor gutter. Numbers sit in a scroll-synced backdrop that mirrors the
+ * text (same font, padding and wrapping), so soft-wrapped lines keep their number aligned.
+ */
+function OfferEditor({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const backdrop = useRef<HTMLDivElement>(null);
+  const lines = value.split('\n');
+  while (lines.length < MIN_GUTTER_LINES) lines.push('');
+  const text =
+    'm-0 box-border pt-3 pr-4 pb-3 pl-[52px] font-mono text-[13px] leading-5 whitespace-pre-wrap break-words [overflow-wrap:anywhere]';
+
+  return (
+    <div className="relative min-h-[480px] flex-1 overflow-hidden bg-ide-bg">
+      <div
+        ref={backdrop}
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 overflow-y-scroll [scrollbar-width:thin] ${text}`}
+      >
+        {lines.map((line, i) => (
+          <div key={i} className="relative">
+            <span className="absolute -left-[52px] w-9 text-right text-ide-faint">{i + 1}</span>
+            <span className="invisible">{line || ' '}</span>
+          </div>
+        ))}
+      </div>
+      <label htmlFor="offer-text" className="sr-only">
+        Job offer text
+      </label>
+      <textarea
+        id="offer-text"
+        required
+        minLength={50}
+        spellCheck={false}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onScroll={(e) => {
+          if (backdrop.current) backdrop.current.scrollTop = e.currentTarget.scrollTop;
+        }}
+        placeholder="Paste the full job offer here: role, stack, responsibilities, requirements."
+        className={`absolute inset-0 resize-none overflow-y-scroll border-0 bg-transparent text-[#d4d4d4] outline-none [scrollbar-width:thin] placeholder:text-[#6e6e6e] ${text}`}
+      />
+    </div>
+  );
+}
+
+const TONE: Record<LogTone, string> = {
+  info: 'text-ide-muted',
+  run: 'text-ide-link',
+  ok: 'text-ide-ok',
+  warn: 'text-ide-warn',
+  error: 'text-ide-error',
+};
+
+function ProgressView({
+  progress,
+  running,
+  onCancel,
+  onStartOver,
+}: {
+  progress: ProgressState;
+  running: boolean;
+  onCancel: () => void;
+  onStartOver: () => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [running]);
+
+  const offer = progress.offer;
+  const done = progress.done;
+  const failed = Boolean(progress.error) || (done && !done.valid);
+  const endMs = running ? now : progress.lastAt ? Date.parse(progress.lastAt) : now;
+  const lastValidation = progress.validations.at(-1);
+  const percent = Math.round(progressFraction(progress) * 100);
+
+  return (
+    <main className="flex min-h-full flex-col">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-ide-border px-6 py-5">
+        <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-1">
+          <h1 className="m-0 text-[15px] font-semibold text-white">
+            {done?.title ?? (offer ? `${offer.company}, ${offer.product}` : 'Generating a problem')}
+          </h1>
+          <span className="text-ide-muted" data-testid="offer-summary">
+            {offer
+              ? `${offer.language} · ${offer.seniority} · ${offer.domain} · stack: ${offer.stack.join(', ')}`
+              : 'Reading the job offer…'}
+          </span>
+        </div>
+        <div className="flex gap-6 font-mono text-xs">
+          <Stat label="Elapsed" value={formatElapsed(progress.startedAt, endMs)} />
+          <Stat label="Stage" value={currentStage(progress)} />
+        </div>
+        {running ? (
+          <button type="button" onClick={onCancel} className={ui.secondary}>
+            Cancel
+          </button>
+        ) : (
+          <button type="button" onClick={onStartOver} className={ui.secondary}>
+            New problem
+          </button>
+        )}
+      </div>
+
+      <div
+        className="h-0.5 bg-ide-border"
+        role="progressbar"
+        aria-valuenow={percent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label="Generation progress"
+      >
+        <div
+          className={`h-0.5 transition-[width] ${failed ? 'bg-ide-error' : 'bg-ide-accent'}`}
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+
+      {(done || progress.error) && (
+        <div
+          role="status"
+          className={`flex flex-wrap items-center gap-3 border-b border-ide-border border-l-2 px-6 py-3 ${failed ? 'border-l-ide-error' : 'border-l-ide-ok'}`}
+        >
+          <span className="flex-1 text-white">
+            {done?.valid
+              ? `Valid after ${done.rounds} round(s), saved as ${done.problemId ?? done.title}.`
+              : done
+                ? `Still invalid after ${done.rounds} round(s): not saved.`
+                : progress.error}
+          </span>
+          {done?.valid && (
+            <Link to="/" className={`${ui.primary} hover:no-underline`}>
+              Open Problems
+            </Link>
           )}
+        </div>
+      )}
 
-          {progress.steps.length > 0 && (
-            <ol className="space-y-1" data-testid="steps">
-              {progress.steps.map((s) => (
-                <li key={s.key} className="flex gap-2">
-                  <span className={`w-4 ${ICON_COLOR[s.status]}`}>{ICON[s.status]}</span>
-                  <span>
-                    {STEP_LABELS[s.step]}
-                    {s.round ? <span className="text-ide-muted"> (round {s.round})</span> : null}
-                    {s.message ? <span className="text-ide-muted"> — {s.message}</span> : null}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
+      <div className="flex h-[35px] shrink-0 items-center gap-4 border-b border-ide-border bg-ide-bar px-4 text-[11px] font-semibold tracking-[0.8px] text-[#bbbbbb] uppercase">
+        <span className="border-b border-white py-2 text-white">Output</span>
+        {lastValidation && (
+          <span data-testid="validation" className="font-normal tracking-normal normal-case">
+            <span className={lastValidation.valid ? 'text-ide-ok' : 'text-ide-warn'}>
+              validation {lastValidation.round}/{lastValidation.maxRounds}
+            </span>
+            <span className="text-ide-muted">
+              {' · '}
+              {lastValidation.checks.map((c) => `${c.ok ? '✔' : '✘'} ${c.name}`).join('  ')}
+              {' · '}
+              bugs {lastValidation.calibration.bugsOk ? 'ok' : 'off target'} · feature{' '}
+              {lastValidation.calibration.featureOk ? 'ok' : 'missing'}
+            </span>
+          </span>
+        )}
+        <span className="flex-1" />
+        <span className="font-normal tracking-normal text-[#8b8b8b] normal-case">
+          bugs, tests and solution are redacted
+        </span>
+      </div>
 
-          {lastValidation && (
-            <div
-              className="rounded border border-ide-border bg-ide-panel p-3"
-              data-testid="validation"
-            >
-              <div className="mb-1 font-semibold">
-                Validation round {lastValidation.round}/{lastValidation.maxRounds}:{' '}
-                {lastValidation.valid ? (
-                  <span className="text-emerald-400">valid</span>
-                ) : (
-                  <span className="text-red-400">not valid yet</span>
+      <div
+        className="flex-1 overflow-x-auto py-3 font-mono text-xs leading-5"
+        data-testid="steps"
+        aria-live="polite"
+      >
+        {progress.log.length === 0 && (
+          <div className="px-6 text-ide-muted">Waiting for the generator…</div>
+        )}
+        {progress.log.map((l, i) => {
+          const last = running && i === progress.log.length - 1;
+          return (
+            <div key={i} className="flex gap-4 px-6 whitespace-pre">
+              <span className="text-ide-faint">
+                {formatElapsed(progress.startedAt, Date.parse(l.at))}
+              </span>
+              <span className={`w-16 shrink-0 ${TONE[l.tone]}`}>{l.tag}</span>
+              <span className={last ? 'text-white' : 'text-ide-text'}>
+                {l.text}
+                {last && (
+                  <span className="ml-1 inline-block h-3.5 w-[7px] animate-pulse bg-ide-text align-[-2px]" />
                 )}
-              </div>
-              <ul className="text-xs">
-                {lastValidation.checks.map((c) => (
-                  <li key={c.name}>
-                    <span className={c.ok ? 'text-emerald-400' : 'text-red-400'}>
-                      {c.ok ? '✔' : '✘'}
-                    </span>{' '}
-                    {c.name}
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-2 text-xs text-ide-muted">
-                Size: {lastValidation.calibration.files} files
-                {lastValidation.calibration.filesInRange ? '' : ' (outside 10–25)'},{' '}
-                {lastValidation.calibration.loc} LOC
-                {lastValidation.calibration.locInRange ? '' : ' (outside 500–1500)'} · bugs{' '}
-                {lastValidation.calibration.bugsOk ? 'ok' : 'off target'} · feature{' '}
-                {lastValidation.calibration.featureOk ? 'ok' : 'missing'}
-              </div>
+              </span>
             </div>
-          )}
+          );
+        })}
+      </div>
+    </main>
+  );
+}
 
-          {progress.done && (
-            <div
-              role="status"
-              className={`rounded border p-3 ${progress.done.valid ? 'border-emerald-700' : 'border-red-700'}`}
-            >
-              <div className="font-semibold text-white">{progress.done.title}</div>
-              <div className="text-xs">
-                {progress.done.language} ·{' '}
-                {progress.done.valid
-                  ? `valid after ${progress.done.rounds} round(s), saved as ${progress.done.problemId}`
-                  : `still invalid after ${progress.done.rounds} round(s) — not saved`}
-              </div>
-            </div>
-          )}
-          {progress.error && (
-            <p role="alert" className="text-red-400">
-              {progress.error}
-            </p>
-          )}
-        </section>
-      </main>
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="font-sans text-[11px] text-[#8b8b8b]">{label}</span>
+      <span className="text-white">{value}</span>
     </div>
   );
 }
