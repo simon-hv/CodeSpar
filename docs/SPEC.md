@@ -187,6 +187,8 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   valid (max N rounds) → save to `data/problems/<slug>/`.
 - Exposed as a CLI (`pnpm generate --offer <url|file>`) and a UI form (job runs on the server,
   progress streamed). Generation never shows the bugs to the user in the UI.
+- Calibration against real AI-assisted interview formats (sources, seniority × duration
+  table, brief template, planned generator changes): `docs/RESEARCH-real-interviews.md`.
 
 ## 9. Security
 
