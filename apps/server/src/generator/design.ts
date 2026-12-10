@@ -13,8 +13,41 @@ export const OfferAnalysis = z.object({
     .min(1),
   chosen_domain: z.object({ name: z.string().min(1), why: z.string().min(1) }),
   language: GeneratorLanguage,
+  /** Company homepage if the offer states it (research starting point). */
+  website: z.string().nullish(),
 });
 export type OfferAnalysis = z.infer<typeof OfferAnalysis>;
+
+const text = (max: number) => z.string().transform((s) => s.trim().slice(0, max));
+const list = (n: number, max: number) =>
+  z
+    .array(z.string())
+    .default([])
+    .transform((a) =>
+      a
+        .map((s) => s.trim().slice(0, max))
+        .filter(Boolean)
+        .slice(0, n),
+    );
+
+/**
+ * Step 2b — model summary of the company research. Built from untrusted web text, so every
+ * field is length-capped; the public part becomes the `company` event.
+ */
+export const CompanyResearch = z.object({
+  summary: text(600).pipe(z.string().min(1)),
+  entities: list(12, 60),
+  stack: list(15, 40),
+  engineering: list(6, 200),
+  scale: text(200).default('unknown'),
+  interview_format: text(200).default('unknown'),
+  domain_ideas: z
+    .array(z.object({ name: text(120), description: text(300) }))
+    .default([])
+    .transform((a) => a.filter((d) => d.name).slice(0, 4)),
+  chosen_domain: z.object({ name: text(120), why: text(300) }).nullish(),
+});
+export type CompanyResearch = z.infer<typeof CompanyResearch>;
 
 export const BUG_KINDS = [
   'logic',

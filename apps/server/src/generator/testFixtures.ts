@@ -29,6 +29,18 @@ export const ANALYSIS = {
   language: 'typescript',
 };
 
+/** Model reply to the research prompt (public company profile). */
+export const RESEARCH = {
+  summary: 'Acme Pay sends invoices and collects card and SEPA payments for SMBs.',
+  entities: ['invoice', 'payment link', 'dunning schedule', 'merchant'],
+  stack: ['TypeScript', 'Node.js', 'Postgres', 'Kafka'],
+  engineering: ['Event-driven ledger on Kafka'],
+  scale: '20,000 SMB customers',
+  interview_format: 'unknown',
+  domain_ideas: [{ name: 'Dunning schedules', description: 'overdue invoice reminders' }],
+  chosen_domain: { name: 'Dunning schedules', why: 'core cash-collection workflow' },
+};
+
 export const DESIGN = {
   slug: 'invoice-reminders-ts',
   title: 'Invoice reminders service',
@@ -164,24 +176,28 @@ console.log('repaired');
 export class FakeProvider implements LlmProvider {
   readonly name = 'fake';
   readonly calls: string[] = [];
+  readonly prompts: string[] = [];
 
   async complete(req: CompletionRequest): Promise<string> {
     const p = req.prompt;
+    this.prompts.push(p);
     const reply = p.startsWith('Analyse this job offer')
       ? ['analyze', JSON.stringify(ANALYSIS)]
-      : p.startsWith('Design a live-coding exercise')
-        ? ['design', `Here you go:\n\`\`\`json\n${JSON.stringify(DESIGN)}\n\`\`\``]
-        : p.startsWith('Write the REFERENCE')
-          ? ['reference', REFERENCE]
-          : p.startsWith('Write the HIDDEN')
-            ? ['hidden', HIDDEN]
-            : p.startsWith('Turn the reference')
-              ? ['workspace', WORKSPACE]
-              : p.startsWith('Write the candidate brief')
-                ? ['docs', DOCS]
-                : p.startsWith('The generated exercise failed')
-                  ? ['repair', REPAIR]
-                  : ['unknown', ''];
+      : p.startsWith('Build a company profile')
+        ? ['research', JSON.stringify(RESEARCH)]
+        : p.startsWith('Design a live-coding exercise')
+          ? ['design', `Here you go:\n\`\`\`json\n${JSON.stringify(DESIGN)}\n\`\`\``]
+          : p.startsWith('Write the REFERENCE')
+            ? ['reference', REFERENCE]
+            : p.startsWith('Write the HIDDEN')
+              ? ['hidden', HIDDEN]
+              : p.startsWith('Turn the reference')
+                ? ['workspace', WORKSPACE]
+                : p.startsWith('Write the candidate brief')
+                  ? ['docs', DOCS]
+                  : p.startsWith('The generated exercise failed')
+                    ? ['repair', REPAIR]
+                    : ['unknown', ''];
     this.calls.push(reply[0] as string);
     return reply[1] as string;
   }

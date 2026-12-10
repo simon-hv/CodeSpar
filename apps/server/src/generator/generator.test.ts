@@ -260,6 +260,7 @@ describe('generateProblem (fake provider, fake validator)', () => {
     const validatedDirs: string[] = [];
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
+      research: false,
       provider,
       root,
       reservedIds: new Set(['invoice-reminders-ts']), // collides with a "seed"
@@ -353,6 +354,7 @@ interviewer notes
     const provider = new LeakyFirstDocs();
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
+      research: false,
       provider,
       root,
       emit: () => undefined,
@@ -387,6 +389,7 @@ interviewer notes
     const provider = new SloppyDocs();
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
+      research: false,
       provider,
       root,
       emit: () => undefined,
@@ -413,6 +416,7 @@ interviewer notes
     await expect(
       generateProblem({
         offer: { text: OFFER_TEXT },
+        research: false,
         provider,
         root,
         emit: () => undefined,
@@ -427,6 +431,7 @@ interviewer notes
     const events: GenerateEventInput[] = [];
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
+      research: false,
       provider: new FakeProvider(),
       root,
       maxRounds: 2,

@@ -1,6 +1,7 @@
 import {
   GenerateEvent,
   GenerateJobResponse,
+  type CompanyProfile,
   type Difficulty,
   type GenerateRequest,
   type GeneratorLanguage,
@@ -445,6 +446,8 @@ function ProgressView({
         </div>
       )}
 
+      {progress.company && <CompanyPanel profile={progress.company} />}
+
       <div className="flex h-[35px] shrink-0 items-center gap-4 border-b border-ide-border bg-ide-bar px-4 text-[11px] font-semibold tracking-[0.8px] text-[#bbbbbb] uppercase">
         <span className="border-b border-white py-2 text-white">Output</span>
         {lastValidation && (
@@ -494,6 +497,94 @@ function ProgressView({
         })}
       </div>
     </main>
+  );
+}
+
+/** Readable source label: `qonto.com/en/blog` (search pages: `web search`). */
+function sourceLabel(raw: string): string {
+  try {
+    const u = new URL(raw);
+    if (/(^|\.)duckduckgo\.com$/.test(u.hostname)) return 'web search';
+    const label = `${u.hostname.replace(/^www\./, '')}${u.pathname.replace(/\/$/, '')}`;
+    return label.length > 48 ? `${label.slice(0, 47)}…` : label;
+  } catch {
+    return raw.slice(0, 48);
+  }
+}
+
+/** Company profile from the research step (public sources, no spoilers). */
+function CompanyPanel({ profile }: { profile: CompanyProfile }) {
+  const rows: [string, string | string[]][] = [
+    ['Entities', profile.entities],
+    ['Stack', profile.stack],
+    ['Engineering', profile.engineering],
+    ['Scale', profile.scale],
+    ['Interview format', profile.interviewFormat],
+  ];
+  return (
+    <details open className="border-b border-ide-border" data-testid="company-profile">
+      <summary className="flex h-[35px] cursor-pointer items-center gap-2 bg-ide-bar px-4 text-[11px] font-semibold tracking-[0.8px] text-[#bbbbbb] uppercase select-none">
+        Company profile
+        <span className="font-normal tracking-normal text-ide-muted normal-case">
+          {profile.company}
+          {profile.website ? ` · ${sourceLabel(profile.website)}` : ''}
+        </span>
+      </summary>
+      <div className="flex flex-col gap-2 px-6 py-3">
+        <p className="m-0 max-w-[900px] text-ide-text">{profile.summary}</p>
+        <dl className="m-0 grid max-w-[900px] grid-cols-[140px_1fr] gap-x-4 gap-y-1.5">
+          {rows.map(([label, value]) =>
+            (Array.isArray(value) ? value.length === 0 : !value || value === 'unknown') ? null : (
+              <div key={label} className="contents">
+                <dt className="text-ide-muted">{label}</dt>
+                <dd className="m-0 text-ide-text">
+                  {Array.isArray(value) ? (
+                    label === 'Engineering' ? (
+                      <ul className="m-0 list-disc pl-4">
+                        {value.map((v) => (
+                          <li key={v}>{v}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <span className="flex flex-wrap gap-1">
+                        {value.map((v) => (
+                          <span
+                            key={v}
+                            className="rounded-sm bg-ide-bar px-1.5 font-mono text-[11px] text-ide-text"
+                          >
+                            {v}
+                          </span>
+                        ))}
+                      </span>
+                    )
+                  ) : (
+                    value
+                  )}
+                </dd>
+              </div>
+            ),
+          )}
+          {profile.sources.length > 0 && (
+            <div className="contents">
+              <dt className="text-ide-muted">Sources</dt>
+              <dd className="m-0 flex flex-wrap gap-x-3 font-mono text-[11px]">
+                {profile.sources.map((s) => (
+                  <a
+                    key={s}
+                    href={s}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="text-ide-link"
+                  >
+                    {sourceLabel(s)}
+                  </a>
+                ))}
+              </dd>
+            </div>
+          )}
+        </dl>
+      </div>
+    </details>
   );
 }
 

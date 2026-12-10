@@ -1,4 +1,9 @@
-import type { GenerateEvent, GenerateStep, OfferSummary } from '@mock-coding/shared';
+import type {
+  CompanyProfile,
+  GenerateEvent,
+  GenerateStep,
+  OfferSummary,
+} from '@mock-coding/shared';
 
 /** UI state derived from the (spoiler-free) generator event stream. */
 export interface StepRow {
@@ -22,6 +27,7 @@ export interface LogLine {
 export interface ProgressState {
   steps: StepRow[];
   offer?: OfferSummary;
+  company?: CompanyProfile;
   validations: Extract<GenerateEvent, { type: 'validation' }>[];
   done?: Extract<GenerateEvent, { type: 'done' }>;
   error?: string;
@@ -34,6 +40,7 @@ export interface ProgressState {
 export const STEP_LABELS: Record<GenerateStep, string> = {
   offer: 'Read the job offer',
   analyze: 'Extract company, product, stack, seniority',
+  research: 'Research the company',
   design: 'Choose a mini-domain and design the exercise',
   reference: 'Write the reference codebase + visible tests',
   'hidden-tests': 'Write the hidden grading tests',
@@ -49,6 +56,7 @@ export const STEP_LABELS: Record<GenerateStep, string> = {
 const STEP_ORDER: GenerateStep[] = [
   'offer',
   'analyze',
+  'research',
   'design',
   'reference',
   'hidden-tests',
@@ -72,7 +80,11 @@ function logLine(e: GenerateEvent): LogLine {
         at: e.at,
         tag: SHORT_TAG[e.step] ?? e.step,
         tone: e.status === 'started' ? 'run' : e.status === 'done' ? 'ok' : 'error',
-        text: `${STEP_LABELS[e.step]}${round}${message}`,
+        // A started step with its own message ("Researching Acme…") shows just that message.
+        text:
+          e.status === 'started' && e.message
+            ? `${e.message}${round}`
+            : `${STEP_LABELS[e.step]}${round}${message}`,
       };
     }
     case 'offer':
@@ -81,6 +93,13 @@ function logLine(e: GenerateEvent): LogLine {
         tag: 'parse',
         tone: 'ok',
         text: `${e.offer.company}, ${e.offer.product} · stack: ${e.offer.stack.join(', ')} · seniority: ${e.offer.seniority}`,
+      };
+    case 'company':
+      return {
+        at: e.at,
+        tag: 'research',
+        tone: 'ok',
+        text: `${e.profile.company}: ${e.profile.summary}`,
       };
     case 'validation': {
       const passed = e.checks.filter((c) => c.ok).length;
@@ -124,6 +143,8 @@ function applyEvent(state: ProgressState, e: GenerateEvent): ProgressState {
     }
     case 'offer':
       return { ...state, offer: e.offer };
+    case 'company':
+      return { ...state, company: e.profile };
     case 'validation':
       return { ...state, validations: [...state.validations, e] };
     case 'done':

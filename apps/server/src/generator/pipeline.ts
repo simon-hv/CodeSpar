@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
+  CompanyProfile,
   ProblemManifest,
   type Difficulty,
   type GenerateEvent,
@@ -20,7 +21,7 @@ import { REPO_ROOT } from '../problems/loader.js';
 import { validateProblem, type ValidationReport } from '../problems/validate.js';
 import { briefLeaks, briefStructureIssues } from './brief.js';
 import { calibrate, calibrationAdvice } from './calibration.js';
-import { designIssues, OfferAnalysis, ProblemDesign } from './design.js';
+import { CompanyResearch, designIssues, OfferAnalysis, ProblemDesign } from './design.js';
 import {
   extractJson,
   formatFileBlocks,
@@ -30,6 +31,7 @@ import {
 } from './fileBlocks.js';
 import { loadOffer } from './offer.js';
 import * as prompts from './prompts.js';
+import { companyProfile, gatherCompanySources, type ResearchOptions } from './research.js';
 import { TEMPLATES, templatePaths, type LanguageTemplate } from './templates.js';
 
 const execFileAsync = promisify(execFile);
@@ -56,6 +58,8 @@ export interface GenerateOptions {
   maxRounds?: number;
   validate?: (problemDir: string, log: (line: string) => void) => Promise<ValidationReport>;
   signal?: AbortSignal;
+  /** Company research options (fetcher, bounds); `false` skips the step (offer only). */
+  research?: Omit<ResearchOptions, 'signal'> | false;
 }
 
 export interface GenerateResult {
@@ -169,6 +173,76 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
     }
   };
 
+  /**
+   * Company research (research.ts): public pages → model summary → public profile. Emits its
+   * own step events: a failure is reported as "done · … using the offer only", never as a
+   * failed step, because the pipeline goes on without it.
+   */
+  const researchCompany = async (
+    analysis: OfferAnalysis,
+  ): Promise<{ profile: CompanyProfile; domain?: { name: string; why: string } } | null> => {
+    if (opts.research === false) return null;
+    const name = analysis.company.trim().slice(0, 80);
+    const skip = (why: string) => {
+      opts.emit({
+        type: 'step',
+        step: 'research',
+        status: 'done',
+        message: `${why}, using the offer only`,
+      });
+      return null;
+    };
+    if (!name || /^unknown$/i.test(name)) {
+      opts.emit({ type: 'step', step: 'research', status: 'started' });
+      return skip('company name unknown');
+    }
+    opts.emit({
+      type: 'step',
+      step: 'research',
+      status: 'started',
+      message: `Researching ${name}…`,
+    });
+    try {
+      const sources = await gatherCompanySources(
+        { analysis, offerText: offer, offerUrl: opts.offer.url },
+        { ...opts.research, signal: opts.signal },
+      );
+      for (const e of sources.errors) log(`research: ${e}`);
+      await writeFile(path.join(runDir, 'research.json'), JSON.stringify(sources, null, 2));
+      if (sources.pages.length === 0) return skip('no public pages found');
+      const research = await askJson(
+        'research',
+        prompts.researchPrompt(analysis, sources.pages),
+        (v) => CompanyResearch.parse(v),
+      );
+      const profile = CompanyProfile.parse(companyProfile(name, research, sources));
+      opts.emit({ type: 'company', profile });
+      const site = sources.pages.filter((p) => p.kind === 'site').length;
+      const searched = sources.pages.some((p) => p.kind === 'search');
+      opts.emit({
+        type: 'step',
+        step: 'research',
+        status: 'done',
+        message: [
+          `${site} page${site === 1 ? '' : 's'} read`,
+          sources.website && new URL(sources.website).hostname,
+          searched && 'web search',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      });
+      const domain =
+        research.chosen_domain?.name && research.chosen_domain.why
+          ? research.chosen_domain
+          : undefined;
+      return { profile, ...(domain ? { domain } : {}) };
+    } catch (err) {
+      opts.signal?.throwIfAborted();
+      log(`research failed: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+      return skip('research failed');
+    }
+  };
+
   // 1. Offer.
   const offer = await step(
     'offer',
@@ -204,6 +278,17 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
   };
   opts.emit({ type: 'offer', offer: offerSummary });
 
+  // 2b. Company research (website, search, careers/engineering pages) → public profile.
+  // Never fatal: any failure falls back to the offer only.
+  const company = await researchCompany(analysis);
+  if (company?.domain) {
+    analysis.chosen_domain = company.domain;
+    opts.emit({
+      type: 'offer',
+      offer: { ...offerSummary, domain: company.domain.name.slice(0, 120) },
+    });
+  }
+
   // 3. Design (hidden): bugs, feature, file plan. Hard calibration gate, one retry.
   const design = await step(
     'design',
@@ -212,7 +297,7 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
       for (let attempt = 0; attempt < 2; attempt++) {
         const d = await askJson(
           'design',
-          prompts.designPrompt(offer, analysis, template, prefs, feedback),
+          prompts.designPrompt(offer, analysis, template, prefs, feedback, company?.profile),
           (v) => ProblemDesign.parse(v),
         );
         const issues = designIssues(d);
