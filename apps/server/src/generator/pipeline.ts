@@ -18,6 +18,7 @@ import type { LlmProvider } from '../llm/provider.js';
 import { docker } from '../problems/docker.js';
 import { REPO_ROOT } from '../problems/loader.js';
 import { validateProblem, type ValidationReport } from '../problems/validate.js';
+import { briefLeaks, briefStructureIssues } from './brief.js';
 import { calibrate, calibrationAdvice } from './calibration.js';
 import { designIssues, OfferAnalysis, ProblemDesign } from './design.js';
 import {
@@ -83,6 +84,9 @@ export interface PackageState {
   brief: string;
   notes: string;
 }
+
+/** Docs step attempts (brief structure + leak checks, see brief.ts). */
+const BRIEF_ATTEMPTS = 3;
 
 const GIVEAWAY = /\b(BUG|FIXME|planted|intentional(ly)?|deliberate(ly)?)\b|\bbug\b/;
 
@@ -299,46 +303,53 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
     notes: '',
   };
 
-  /**
-   * The brief is served to the candidate, so it must not carry hidden data: bug ids, hint
-   * ladder entries or giveaway wording. A leak is regenerated instead of shipped.
-   */
-  function briefLeaks(d: ProblemDesign, brief: string): string[] {
-    const flat = brief.replace(/\s+/g, ' ').trim();
-    const leaks: string[] = [];
-    for (const b of d.bugs) {
-      if (flat.includes(b.id)) leaks.push(`bug id ${b.id}`);
-      for (const hint of b.hints) {
-        const h = hint.replace(/\s+/g, ' ').trim();
-        if (h && flat.includes(h)) leaks.push('a hint ladder entry');
-      }
-      if (/\bplanted\b|\bdeliberate(ly)?\b|\bintentional(ly)?\b/i.test(flat))
-        leaks.push('a giveaway word');
-    }
-    return leaks;
-  }
-
+  // The brief is served to the candidate: it must follow the brief skeleton (numbered tasks
+  // with "Done when", see brief.ts) and carry no hidden data. A bad brief is regenerated with
+  // the reasons as feedback, never shipped.
   await step('docs', async () => {
     const tree = [...workspaceFiles(state).keys()].sort().join('\n');
+    const testCommand = state.template.commands(design.package_name).test;
     let feedback: string | undefined;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let leaked = false;
+    for (let attempt = 0; attempt < BRIEF_ATTEMPTS; attempt++) {
       const { files } = parseFileBlocks(
         await ask('docs', prompts.docsPrompt(design, template, tree, prefs, feedback), 32_000),
       );
       const brief = files.get('brief.md');
       const notes = files.get('notes.md');
-      if (!brief || !notes)
-        throw new GeneratorError('the model did not return brief.md and notes.md');
-      const leaks = briefLeaks(design, brief);
-      if (leaks.length === 0) {
+      if (!brief || !notes) {
+        feedback = 'you must return both brief.md and notes.md';
+        log('docs: missing brief.md or notes.md');
+        continue;
+      }
+      const leaks = briefLeaks(brief, design, state.hidden.keys());
+      const structure = briefStructureIssues(brief, {
+        minTasks: design.bugs.length + 1,
+        testCommand,
+      });
+      if (leaks.length === 0 && structure.length === 0) {
         state.brief = brief;
         state.notes = notes;
         return;
       }
-      feedback = `your brief.md reveals hidden information (${leaks.join('; ')}). Rewrite it so it only describes symptoms and the feature: never bug ids, hint ladders, file-level causes or grading internals.`;
-      log(`docs: brief leaked hidden info: ${leaks.join('; ')}`);
+      leaked = leaks.length > 0;
+      feedback = [
+        ...(leaks.length
+          ? [
+              `brief.md reveals hidden information (${leaks.join('; ')}): describe symptoms and the feature only, never bug ids, hint wording, causes, files at fault, hidden tests or "planted" problems`,
+            ]
+          : []),
+        ...(structure.length
+          ? [`brief.md does not follow the required skeleton: ${structure.join('; ')}`]
+          : []),
+      ].join('. ');
+      log(`docs: brief rejected (attempt ${attempt + 1}): ${[...leaks, ...structure].join('; ')}`);
     }
-    throw new GeneratorError('the brief still reveals hidden information after 2 attempts');
+    throw new GeneratorError(
+      leaked
+        ? `the brief still revealed hidden information after ${BRIEF_ATTEMPTS} attempts`
+        : `the brief did not follow the required structure after ${BRIEF_ATTEMPTS} attempts`,
+    );
   });
 
   // 8–9. Assemble, validate in Docker, repair (max N rounds).

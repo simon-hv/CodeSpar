@@ -110,9 +110,48 @@ export function addCents(a: number, b: number): number {
 <<<END FILE>>>
 <<<DELETE src/reminders.ts>>>`;
 
+/** A brief that follows the required skeleton (brief.ts) for DESIGN (2 bugs → 3 tasks). */
+export const BRIEF = `# Invoice reminders
+
+## Context
+You just joined the billing team at Acme Pay. **Time: 50 minutes.** You are not expected to
+finish everything.
+
+## What you're working on
+A small TypeScript service: \`src/money.ts\`, \`src/main.ts\`, tests in \`tests/\`.
+
+## Your tasks
+
+### Task 1 — Wrong totals (~10 min)
+> Some customers report wrong totals: 1 + 2 shows 4.
+
+**Done when:** totals are right and a test covers it.
+
+### Task 2 — Double reminders (~10 min)
+> A customer got the same reminder twice.
+
+**Done when:** each reminder is sent once.
+
+### Task 3 — Reminder schedule (~20 min)
+- \`schedule()\` returns the reminder offsets.
+
+**Done when:** the schedule is returned.
+
+## Open questions
+- Should weekends count? Left open on purpose: state your assumption.
+
+## Constraints and AI usage
+- No new dependencies. Use the AI assistant as at work.
+
+## How to run and test
+- \`npm test\` runs the visible tests; it is red at the start.
+
+## What "done" looks like
+- Tests green for finished tasks; list what is unfinished.
+`;
+
 const DOCS = `<<<FILE brief.md>>>
-# Invoice reminders
-Some customers report wrong totals.
+${BRIEF}
 <<<END FILE>>>
 <<<FILE notes.md>>>
 ${CANARY.notes}
