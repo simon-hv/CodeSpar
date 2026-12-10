@@ -29,6 +29,7 @@ export type GenerateRequest = z.infer<typeof GenerateRequest>;
 export const GenerateStep = z.enum([
   'offer',
   'analyze',
+  'research',
   'design',
   'reference',
   'hidden-tests',
@@ -53,6 +54,30 @@ export const OfferSummary = z.strictObject({
   language: GeneratorLanguage,
 });
 export type OfferSummary = z.infer<typeof OfferSummary>;
+
+/**
+ * Public company profile from the research step (company website, careers/engineering pages,
+ * web search). Built before the exercise is designed, so it carries no spoilers.
+ */
+export const CompanyProfile = z.strictObject({
+  company: z.string(),
+  /** Homepage that was read, when one was found. */
+  website: z.url({ protocol: /^https?$/ }).optional(),
+  /** What the product does, for whom. */
+  summary: z.string(),
+  /** Real business entities (e.g. invoice, card, merchant). */
+  entities: z.array(z.string()),
+  stack: z.array(z.string()),
+  /** Engineering blog / tech hints. */
+  engineering: z.array(z.string()),
+  /** Scale (users, customers, volume, team size), or "unknown". */
+  scale: z.string(),
+  /** Interview format the company is publicly known to run, or "unknown". */
+  interviewFormat: z.string(),
+  /** Pages actually read (http(s) URLs). */
+  sources: z.array(z.url({ protocol: /^https?$/ })),
+});
+export type CompanyProfile = z.infer<typeof CompanyProfile>;
 
 /** Calibration heuristics (SPEC §3 targets). Only counts + flags. */
 export const Calibration = z.strictObject({
@@ -79,6 +104,7 @@ export const GenerateEvent = z.discriminatedUnion('type', [
     round: z.number().int().optional(),
   }),
   z.strictObject({ type: z.literal('offer'), at: z.string(), offer: OfferSummary }),
+  z.strictObject({ type: z.literal('company'), at: z.string(), profile: CompanyProfile }),
   z.strictObject({
     type: z.literal('validation'),
     at: z.string(),

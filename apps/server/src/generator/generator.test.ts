@@ -8,12 +8,16 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { ValidationReport } from '../problems/validate.js';
 import type { CompletionRequest } from '../llm/provider.js';
+import { BRIEF_SECTIONS, briefLeaks, briefStructureIssues } from './brief.js';
 import { calibrate } from './calibration.js';
 import { designIssues, ProblemDesign } from './design.js';
 import { extractJson, parseFileBlocks, safeRelPath } from './fileBlocks.js';
-import { htmlToText, offerTextFromHtml } from './offer.js';
+import type { Transport } from '../net/fetcher.js';
+import { fetchOffer, htmlToText, loadOffer, offerFetchUrl, offerTextFromHtml } from './offer.js';
 import { buildSolutionPatch, generateProblem, type GenerateEventInput } from './pipeline.js';
-import { CANARY, DESIGN, FakeProvider, OFFER_TEXT } from './testFixtures.js';
+import { docsPrompt } from './prompts.js';
+import { TEMPLATES } from './templates.js';
+import { BRIEF, CANARY, DESIGN, FakeProvider, OFFER_TEXT } from './testFixtures.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -76,6 +80,82 @@ describe('offer extraction', () => {
       '<p>Hello&nbsp;<b>world</b></p><script>alert(1)</script><style>p{}</style>',
     );
     expect(text).toBe('Hello world');
+  });
+
+  it('reads JSON-LD whose type attribute is entity-encoded (Hellowork)', () => {
+    const ld = JSON.stringify({ '@type': 'JobPosting', title: 'Dev', description: 'x'.repeat(10) });
+    const html = `<script type="application/ld&#x2B;json">${ld}</script><body>menu</body>`;
+    expect(offerTextFromHtml(html)).toContain('Job title: Dev');
+  });
+
+  it("reads Indeed's embedded sanitizedJobDescription", () => {
+    const desc = `<p>Build <b>React</b> apps</p><ul><li>Node</li></ul>${'<p>more</p>'.repeat(40)}`;
+    const html = `<html><head><title>Dev - Indeed.com</title></head><body>nav nav<script>window._initialData={"jobInfoWrapperModel":{"sanitizedJobDescription":${JSON.stringify(desc)}}};</script></body></html>`;
+    const text = offerTextFromHtml(html);
+    expect(text).toMatch(/^Job title: Dev - Indeed.com\nBuild React apps/);
+    expect(text).toContain('- Node');
+    expect(text).not.toContain('nav nav');
+  });
+});
+
+describe('offer fetching', () => {
+  const PUBLIC = async () => [{ address: '93.184.215.14', family: 4 }];
+  const transport = (status: number, body: string): Transport => ({
+    name: 'mock',
+    request: async () => ({
+      status,
+      headers: new Headers({ 'content-type': 'text/html' }),
+      body: Buffer.from(body),
+      truncated: false,
+    }),
+  });
+
+  it('rewrites LinkedIn job URLs to the public guest endpoint', () => {
+    const guest = 'https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4416173135';
+    expect(
+      offerFetchUrl('https://www.linkedin.com/jobs/view/software-engineer-at-aircall-4416173135/'),
+    ).toBe(guest);
+    expect(offerFetchUrl('https://fr.linkedin.com/jobs/view/4416173135')).toBe(guest);
+    expect(offerFetchUrl('https://www.linkedin.com/jobs/search/?currentJobId=4416173135')).toBe(
+      guest,
+    );
+    expect(offerFetchUrl('https://www.linkedin.com/company/aircall')).toBe(
+      'https://www.linkedin.com/company/aircall',
+    );
+    expect(offerFetchUrl('https://evil.example/jobs/view/4416173135')).toBe(
+      'https://evil.example/jobs/view/4416173135',
+    );
+  });
+
+  it('tells the user to paste the text when the board blocks every transport', async () => {
+    await expect(
+      fetchOffer('https://www.glassdoor.fr/job-listing/x', undefined, {
+        transports: [
+          transport(403, 'Forbidden'),
+          transport(200, '<title>Just a moment...</title>'),
+        ],
+        resolver: PUBLIC,
+      }),
+    ).rejects.toThrow('www.glassdoor.fr blocked automated access — paste the offer text instead');
+  });
+
+  it('refuses private offer URLs', async () => {
+    await expect(loadOffer({ url: 'http://192.168.1.23:31412/api/problems' })).rejects.toThrow(
+      /refusing to fetch 192\.168\.1\.23/,
+    );
+  });
+
+  it('extracts the offer from the fetched page', async () => {
+    const ld = JSON.stringify({
+      '@type': 'JobPosting',
+      title: 'Dev',
+      description: 'y'.repeat(300),
+    });
+    const text = await fetchOffer('https://jobs.example/1', undefined, {
+      transports: [transport(200, `<script type="application/ld+json">${ld}</script>`)],
+      resolver: PUBLIC,
+    });
+    expect(text).toMatch(/^Job title: Dev\n/);
   });
 });
 
@@ -180,6 +260,7 @@ describe('generateProblem (fake provider, fake validator)', () => {
     const validatedDirs: string[] = [];
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
+      research: false,
       provider,
       root,
       reservedIds: new Set(['invoice-reminders-ts']), // collides with a "seed"
@@ -264,7 +345,7 @@ Bug ${CANARY.bugId} breaks addCents.
 <<<FILE notes.md>>>
 interviewer notes
 <<<END FILE>>>`;
-          return '<<<FILE brief.md>>>\n# Invoice reminders\nSome customers report wrong totals.\n<<<END FILE>>>\n<<<FILE notes.md>>>\ninterviewer notes\n<<<END FILE>>>';
+          return `<<<FILE brief.md>>>\n${BRIEF}\n<<<END FILE>>>\n<<<FILE notes.md>>>\ninterviewer notes\n<<<END FILE>>>`;
         }
         return super.complete(req);
       }
@@ -273,6 +354,7 @@ interviewer notes
     const provider = new LeakyFirstDocs();
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
+      research: false,
       provider,
       root,
       emit: () => undefined,
@@ -289,10 +371,67 @@ interviewer notes
     expect(brief).toContain('wrong totals');
   });
 
+  it('regenerates a brief that misses required sections, with the reasons as feedback', async () => {
+    class SloppyDocs extends FakeProvider {
+      docsPrompts: string[] = [];
+      override async complete(req: CompletionRequest): Promise<string> {
+        if (req.prompt.startsWith('Write the candidate brief')) {
+          this.docsPrompts.push(req.prompt);
+          const brief =
+            this.docsPrompts.length === 1
+              ? '# Invoice reminders\nFix the bugs and add a schedule.\n'
+              : BRIEF;
+          return `<<<FILE brief.md>>>\n${brief}\n<<<END FILE>>>\n<<<FILE notes.md>>>\nnotes\n<<<END FILE>>>`;
+        }
+        return super.complete(req);
+      }
+    }
+    const provider = new SloppyDocs();
+    const result = await generateProblem({
+      offer: { text: OFFER_TEXT },
+      research: false,
+      provider,
+      root,
+      emit: () => undefined,
+      validate: async () => report(true),
+    });
+    expect(result.valid).toBe(true);
+    expect(provider.docsPrompts).toHaveLength(2);
+    expect(provider.docsPrompts[1]).toMatch(/does not follow the required skeleton/);
+    expect(provider.docsPrompts[1]).toContain('missing the "## Your tasks" section');
+  });
+
+  it('fails without saving when the brief never follows the structure', async () => {
+    class BadDocs extends FakeProvider {
+      docsCalls = 0;
+      override async complete(req: CompletionRequest): Promise<string> {
+        if (req.prompt.startsWith('Write the candidate brief')) {
+          this.docsCalls += 1;
+          return '<<<FILE brief.md>>>\n# Title\nDo stuff.\n<<<END FILE>>>\n<<<FILE notes.md>>>\nn\n<<<END FILE>>>';
+        }
+        return super.complete(req);
+      }
+    }
+    const provider = new BadDocs();
+    await expect(
+      generateProblem({
+        offer: { text: OFFER_TEXT },
+        research: false,
+        provider,
+        root,
+        emit: () => undefined,
+        validate: async () => report(true),
+      }),
+    ).rejects.toThrow(/required structure after 3 attempts/);
+    expect(provider.docsCalls).toBe(3);
+    await expect(readdir(path.join(root, 'data', 'problems'))).rejects.toThrow();
+  });
+
   it('gives up after maxRounds without saving', async () => {
     const events: GenerateEventInput[] = [];
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
+      research: false,
       provider: new FakeProvider(),
       root,
       maxRounds: 2,
@@ -314,5 +453,64 @@ interviewer notes
         validate: async () => report(true),
       }),
     ).rejects.toThrow(/could not extract enough text/);
+  });
+});
+
+describe('brief checks', () => {
+  const design = ProblemDesign.parse(DESIGN);
+  const opts = { minTasks: 3, testCommand: 'npm test' };
+
+  it('accepts the canonical skeleton', () => {
+    expect(briefStructureIssues(BRIEF, opts)).toEqual([]);
+    expect(briefLeaks(BRIEF, design, ['hidden-money.test.ts'])).toEqual([]);
+  });
+
+  it('asks the docs prompt for every required section', () => {
+    const prompt = docsPrompt(design, TEMPLATES.typescript!, 'src/money.ts', {});
+    for (const s of BRIEF_SECTIONS) {
+      expect(prompt).toContain(`## ${s.heading}`);
+      expect(briefStructureIssues(BRIEF, opts).join()).not.toContain(s.heading);
+    }
+    expect(prompt).toContain('### Task 3');
+  });
+
+  it('rejects missing or reordered sections, missing tasks, Done when and test command', () => {
+    const noConstraints = BRIEF.replace('## Constraints and AI usage', '## Rules');
+    expect(briefStructureIssues(noConstraints, opts).join()).toMatch(
+      /missing the "## Constraints and AI usage"/,
+    );
+    const swapped = BRIEF.replace('## Context', '## Tmp')
+      .replace("## What you're working on", '## Context')
+      .replace('## Tmp', "## What you're working on");
+    expect(briefStructureIssues(swapped, opts).join()).toMatch(/out of order/);
+    const twoTasks = BRIEF.replace(/### Task 3[\s\S]*?(?=## Open)/, '');
+    expect(briefStructureIssues(twoTasks, opts).join()).toMatch(/at least 3 numbered/);
+    const noDone = BRIEF.replace('**Done when:** each reminder is sent once.', '');
+    expect(briefStructureIssues(noDone, opts)).toEqual(['Task 2 has no "**Done when:**" line']);
+    const misnumbered = BRIEF.replace('### Task 3', '### Task 4');
+    expect(briefStructureIssues(misnumbered, opts).join()).toMatch(/numbered 1, 2, 3/);
+    expect(briefStructureIssues(BRIEF, { ...opts, testCommand: 'pytest' }).join()).toMatch(
+      /test command `pytest`/,
+    );
+    expect(briefStructureIssues(BRIEF.replace('# Invoice reminders\n', ''), opts)).toContain(
+      'missing the "# <title>" heading',
+    );
+  });
+
+  it('ignores headings inside code fences', () => {
+    const fenced = BRIEF.replace('## Your tasks', '```md\n## Your tasks\n```');
+    expect(briefStructureIssues(fenced, opts).join()).toMatch(/missing the "## Your tasks"/);
+  });
+
+  it('flags hidden data but allows deliberate ambiguity wording', () => {
+    const leak = (extra: string) =>
+      briefLeaks(`${BRIEF}\n${extra}\n`, design, ['hidden-money.test.ts']);
+    expect(leak(`See ${CANARY.bugId}.`).join()).toContain('bug id');
+    expect(leak(`Tip: ${CANARY.hint}`).join()).toContain('hint ladder');
+    expect(leak(`Cause: ${CANARY.mechanism} in money`).join()).toContain('mechanism');
+    expect(leak('The grader runs hidden-money.test.ts.').join()).toContain('hidden test file');
+    expect(leak('Two bugs were deliberately introduced.').join()).toContain('giveaway');
+    expect(leak('We planted a few issues.').join()).toContain('giveaway');
+    expect(leak('This rule is intentionally left open: ask questions.')).toEqual([]);
   });
 });

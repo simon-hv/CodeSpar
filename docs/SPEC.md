@@ -48,7 +48,8 @@ A problem is a folder. Seed problems live in `problems/<slug>/` (committed); gen
 ```
 <slug>/
   problem.yaml        manifest (schema in packages/shared)
-  brief.md            what the candidate sees: context, task, constraints (no bug list!)
+  brief.md            what the candidate sees: context, numbered tasks with "Done when",
+                      constraints, how to test (no bug list!) — generated layout in §8
   workspace/          starting code given to the candidate (bugs included)
   Dockerfile          optional; else `runtime.image` is used
   hidden/
@@ -185,8 +186,62 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   company's business → generate the package (workspace, brief, tests, hidden tests,
   solution.patch, bugs with hint ladders, notes) → run `validate` in Docker and iterate until
   valid (max N rounds) → save to `data/problems/<slug>/`.
+- **Company research** (step `research`, `apps/server/src/generator/research.ts`), between the
+  offer analysis and the design: reads public pages so the mini-domain mirrors the company's
+  real business.
+  - sources: a keyless web search (DuckDuckGo lite: result titles + snippets for
+    "<company> <product>" and "<company> engineering blog tech stack"; no API key, no
+    settings), the company homepage (analysis `website`, a non-job-board URL in the offer, the
+    offer URL when it is on the company's own domain, else the search result whose domain
+    matches the company name), then the best same-site links from it (engineering / about /
+    product / customers / careers; legal, login and files skipped).
+  - bounded: max 7 fetches (searches included), 8 s per fetch transport, 2 MB per page, 60 s
+    for the whole step, 5 000 chars per page and 20 000 in total. Every fetch goes through
+    `fetchPage` (SSRF guard, re-validated redirects).
+  - the page text goes to the model as untrusted data ("Build a company profile") → summary,
+    business entities, stack, engineering hints, scale, known interview format, domain ideas
+    and a chosen domain (each field length-capped). The public part is the `company` event
+    (`CompanyProfile` in `packages/shared`); the design prompt gets it as `<company_profile>`
+    and the chosen domain replaces the offer analysis' domain (second `offer` event).
+  - never fatal: unknown company, no page fetched, invalid summary or any error → step `done`
+    with "…, using the offer only" and the design runs on the offer alone. A cancel still
+    aborts. Fetched sources are kept in the run folder (`research.json`).
+  - UI: "Researching <company>…" in the output, then a "Company profile" panel (summary,
+    entities, stack, engineering, scale, interview format, source links) in the job view.
 - Exposed as a CLI (`pnpm generate --offer <url|file>`) and a UI form (job runs on the server,
   progress streamed). Generation never shows the bugs to the user in the UI.
+- **Brief structure** (`apps/server/src/generator/brief.ts`, prompt in `prompts.ts` docsPrompt):
+  `# <title>` then these `##` sections in order — `Context` (team, product, time budget, "not
+  expected to finish everything"), `What you're working on` (codebase tour), `Your tasks`
+  (`### Task 1 — …` numbered in order: one symptom-only support ticket per bug, the feature last
+  with its contract; every task ends with a `**Done when:**` line), optional `Open questions`
+  (only points the hidden tests do not check, flagged as left open on purpose: decide and state
+  the assumption), optional `Stretch (optional, not graded)`, `Constraints and AI usage`,
+  `How to run and test` (must give the test command), `What "done" looks like` (incl. the
+  end-of-session summary of what is unfinished or risky). The docs step rejects a brief that
+  misses a section/task/"Done when" or leaks hidden data (bug ids, hint wording, mechanisms,
+  hidden test file names, "planted"/"intentionally introduced" wording) and regenerates it with
+  the reasons as feedback (3 attempts, then the job fails; nothing is saved).
+- Calibration against real AI-assisted interview formats (sources, seniority × duration
+  table, brief template, planned generator changes): `docs/RESEARCH-real-interviews.md`.
+- Offer URLs are fetched by the shared page fetcher (`apps/server/src/net/fetcher.ts`,
+  `fetchPage`; also used by the company research):
+  - transports in order: **impersonated Safari** (`impit`, Rust/napi with prebuilt arm64
+    binaries, profile `ios18`: real Safari TLS + HTTP/2 fingerprint) → plain Node http(s) with
+    desktop Safari headers. The next transport is tried on error, bot-protection page
+    (401/403/429, Cloudflare/DataDome/PerimeterX/Imperva/Akamai/AWS WAF challenge) or non-2xx.
+  - http(s) only, no credentials in URLs, manual redirects (max 5, each hop re-validated,
+    cookies carried within one fetch), 20 s per transport, 5 MB decoded-size cap.
+  - **SSRF guard** (`net/ssrf.ts`): every hop is resolved and refused if any address is
+    private, loopback, link-local, CGNAT/Tailscale, multicast, reserved, or an IPv4-mapped /
+    NAT64 / 6to4 form of those; `localhost`/`.local`/`.internal`/`.home.arpa` names are refused
+    unresolved. The check also runs inside the socket's DNS lookup (plain transport) and in a
+    loopback CONNECT proxy that impit is forced through (`net/guardProxy.ts`, random
+    credential, tunnels only), so the vetted IP is the one dialled (no DNS-rebinding window).
+  - board quirks in `generator/offer.ts`: LinkedIn `/jobs/view/<id>` → the public guest job
+    endpoint; Indeed's embedded `sanitizedJobDescription`; JSON-LD with an entity-encoded type.
+  - still blocked → the job fails with "`<host>` blocked automated access — paste the offer
+    text instead" and the UI offers a button that reopens the form on the offer.txt tab.
 
 ## 9. Security
 
