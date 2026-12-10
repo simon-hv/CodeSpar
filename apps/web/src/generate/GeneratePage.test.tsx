@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GeneratePage } from './GeneratePage';
 import {
   currentStage,
@@ -78,5 +78,41 @@ describe('GeneratePage', () => {
     expect(screen.getByLabelText('Job offer text')).toBeTruthy();
     expect(screen.queryByLabelText('Job offer URL')).toBeNull();
     expect(screen.getByRole('button', { name: 'Generate' })).toBeTruthy();
+  });
+
+  it('offers to paste the text when the offer site blocked the fetch', async () => {
+    const message = 'www.glassdoor.fr blocked automated access — paste the offer text instead';
+    class FakeEventSource {
+      static CLOSED = 2;
+      readyState = 1;
+      onmessage: ((m: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      private listeners = new Map<string, () => void>();
+      constructor() {
+        setTimeout(() => {
+          this.onmessage?.({ data: JSON.stringify({ type: 'error', at, message }) });
+          this.listeners.get('end')?.();
+        }, 0);
+      }
+      addEventListener(name: string, fn: () => void) {
+        this.listeners.set(name, fn);
+      }
+      close() {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource);
+    window.history.replaceState(null, '', '/generate?job=0123456789abcdef');
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <GeneratePage />
+      </QueryClientProvider>,
+    );
+    expect((await screen.findByRole('status')).textContent).toContain(message);
+    fireEvent.click(screen.getByRole('button', { name: 'Paste the offer text' }));
+    expect(screen.getByLabelText('Job offer text')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'offer.txt' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, '', '/');
   });
 });

@@ -134,6 +134,10 @@ export function GeneratePage() {
           running={running}
           onCancel={() => void cancel()}
           onStartOver={startOver}
+          onPasteText={() => {
+            startOver();
+            setSource('text');
+          }}
         />
       </AppShell>
     );
@@ -351,11 +355,14 @@ function ProgressView({
   running,
   onCancel,
   onStartOver,
+  onPasteText,
 }: {
   progress: ProgressState;
   running: boolean;
   onCancel: () => void;
   onStartOver: () => void;
+  /** Back to the form on the offer.txt tab (the URL could not be fetched). */
+  onPasteText: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -429,6 +436,11 @@ function ProgressView({
             <Link to="/" className={`${ui.primary} hover:no-underline`}>
               Open Problems
             </Link>
+          )}
+          {!running && progress.error && /paste the offer text/i.test(progress.error) && (
+            <button type="button" onClick={onPasteText} className={ui.primary}>
+              Paste the offer text
+            </button>
           )}
         </div>
       )}

@@ -202,6 +202,24 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   the reasons as feedback (3 attempts, then the job fails; nothing is saved).
 - Calibration against real AI-assisted interview formats (sources, seniority × duration
   table, brief template, planned generator changes): `docs/RESEARCH-real-interviews.md`.
+- Offer URLs are fetched by the shared page fetcher (`apps/server/src/net/fetcher.ts`,
+  `fetchPage`; reuse it for any other outbound page fetch, e.g. company research):
+  - transports in order: **impersonated Safari** (`impit`, Rust/napi with prebuilt arm64
+    binaries, profile `ios18`: real Safari TLS + HTTP/2 fingerprint) → plain Node http(s) with
+    desktop Safari headers. The next transport is tried on error, bot-protection page
+    (401/403/429, Cloudflare/DataDome/PerimeterX/Imperva/Akamai/AWS WAF challenge) or non-2xx.
+  - http(s) only, no credentials in URLs, manual redirects (max 5, each hop re-validated,
+    cookies carried within one fetch), 20 s per transport, 5 MB decoded-size cap.
+  - **SSRF guard** (`net/ssrf.ts`): every hop is resolved and refused if any address is
+    private, loopback, link-local, CGNAT/Tailscale, multicast, reserved, or an IPv4-mapped /
+    NAT64 / 6to4 form of those; `localhost`/`.local`/`.internal`/`.home.arpa` names are refused
+    unresolved. The check also runs inside the socket's DNS lookup (plain transport) and in a
+    loopback CONNECT proxy that impit is forced through (`net/guardProxy.ts`, random
+    credential, tunnels only), so the vetted IP is the one dialled (no DNS-rebinding window).
+  - board quirks in `generator/offer.ts`: LinkedIn `/jobs/view/<id>` → the public guest job
+    endpoint; Indeed's embedded `sanitizedJobDescription`; JSON-LD with an entity-encoded type.
+  - still blocked → the job fails with "`<host>` blocked automated access — paste the offer
+    text instead" and the UI offers a button that reopens the form on the offer.txt tab.
 
 ## 9. Security
 
