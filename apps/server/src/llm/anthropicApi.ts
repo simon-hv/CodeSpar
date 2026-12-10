@@ -1,7 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { DEFAULT_ANTHROPIC_MODEL } from '../settings.js';
 import type { CompletionRequest, LlmProvider } from './provider.js';
 
-const DEFAULT_MODEL = 'claude-sonnet-4-5';
+const DEFAULT_MODEL = DEFAULT_ANTHROPIC_MODEL;
 
 /** Anthropic Messages API with an API key (streamed, so long generations don't time out). */
 export class AnthropicApiProvider implements LlmProvider {

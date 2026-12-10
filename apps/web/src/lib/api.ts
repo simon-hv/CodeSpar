@@ -1,9 +1,11 @@
 import {
-  type AgentSettingsTestRequest,
-  AgentSettingsTestResult,
-  type AgentSettingsUpdate,
-  AgentSettingsView,
   CoachHistoryResponse,
+  OpenRouterModelsResponse,
+  SettingsStatus,
+  type SettingsTestRequest,
+  SettingsTestResult,
+  type SettingsUpdate,
+  SettingsView,
   CoachReply,
   DebriefReport,
   FileContentResponse,
@@ -78,19 +80,28 @@ export const api = {
     request(DebriefReport, `/api/sessions/${enc(id)}/report?reveal=1`),
   /** Parses the `?reveal=0|1` query (shared with the server route). */
   reportQuery: ReportQuery,
-  /** Settings view: the API key is masked (or absent) — never the raw value. */
-  settings: () => request(AgentSettingsView, '/api/settings'),
-  saveSettings: (input: AgentSettingsUpdate) =>
-    request(AgentSettingsView, '/api/settings', {
+  /** Settings view: keys are write-only, only `has…ApiKey` flags come back. */
+  settings: () => request(SettingsView, '/api/settings'),
+  saveSettings: (input: SettingsUpdate) =>
+    request(SettingsView, '/api/settings', {
       method: 'PUT',
       body: JSON.stringify(input),
     }),
   /** Tests a candidate configuration (optionally with a new key) without storing it. */
-  testSettings: (input: AgentSettingsTestRequest) =>
-    request(AgentSettingsTestResult, '/api/settings/test', {
+  testSettings: (input: SettingsTestRequest) =>
+    request(SettingsTestResult, '/api/settings/test', {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+  /** Active provider + model and whether it can run (no secrets). */
+  settingsStatus: (refresh = false) =>
+    request(SettingsStatus, `/api/settings/status${refresh ? '?refresh=1' : ''}`),
+  /** OpenRouter models that support tool calling (fetched + cached by the server). */
+  openrouterModels: (refresh = false) =>
+    request(
+      OpenRouterModelsResponse,
+      `/api/settings/openrouter-models${refresh ? '?refresh=1' : ''}`,
+    ),
   files: (id: string) => request(FileTreeResponse, `/api/sessions/${enc(id)}/files`),
   readFile: (id: string, path: string) =>
     request(FileContentResponse, `/api/sessions/${enc(id)}/files/content?path=${enc(path)}`),

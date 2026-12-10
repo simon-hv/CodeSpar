@@ -31,7 +31,7 @@ export function createSubscriptionProvider(opts: {
   cwd: string;
 }): AgentProvider {
   return {
-    id: 'subscription',
+    id: 'claude-subscription',
     async streamTurn(input: AgentTurnInput): Promise<AgentTurnResult> {
       const stored = await readAgentSession(opts.sessionDir);
       const host = input.host;

@@ -1,16 +1,21 @@
 import { useSyncExternalStore } from 'react';
 
-/** Minimal pushState router: `/` (problem picker), `/generate`, `/history`, `/report/:id`, `/session/:id`. */
+/**
+ * Minimal pushState router: `/` (problem picker), `/generate`, `/history`, `/settings`,
+ * `/report/:id`, `/session/:id`.
+ */
 export type Route =
   | { name: 'home' }
   | { name: 'generate' }
   | { name: 'history' }
+  | { name: 'settings' }
   | { name: 'report'; id: string }
   | { name: 'session'; id: string };
 
 export function parseRoute(pathname: string): Route {
   if (pathname.startsWith('/generate')) return { name: 'generate' };
   if (pathname === '/history' || pathname.startsWith('/history/')) return { name: 'history' };
+  if (pathname === '/settings' || pathname === '/settings/') return { name: 'settings' };
   const report = /^\/report\/([a-f0-9]{16})\/?$/.exec(pathname);
   if (report?.[1]) return { name: 'report', id: report[1] };
   const m = /^\/session\/([a-f0-9]{16})\/?$/.exec(pathname);

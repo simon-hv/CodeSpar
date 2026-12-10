@@ -125,18 +125,34 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
 
 ## 6. Agent panel (the candidate's assistant)
 
-- Providers behind one interface:
-  - **Anthropic API key** (Messages API, streaming, tool use). Key entered in Settings,
-    stored in `data/settings.json` (600), never returned to the browser.
-  - **Claude subscription** via the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`),
-    using the `claude` CLI login already present on the Pi. Built-in SDK tools are disabled;
-    our tools are exposed through an in-process MCP server so the agent only touches the
-    session container.
-- Tools (both providers): `list_files`, `read_file`, `grep`, and in `edit` mode
+- Providers behind one settings file and one factory per use (agent, coach/debrief,
+  generator — `apps/server/src/{agent,coach,llm}/provider.ts`):
+  - **Claude subscription** (default) via the Claude Agent SDK
+    (`@anthropic-ai/claude-agent-sdk`), using the `claude` CLI login already present on the
+    Pi. Built-in SDK tools are disabled; our tools are exposed through an in-process MCP
+    server so the agent only touches the session container.
+  - **Anthropic API key** (Messages API, streaming, tool use).
+  - **OpenRouter** (OpenAI-compatible `/api/v1/chat/completions`, streamed, function tools).
+    The model picker lists only models whose `supported_parameters` include `tools`
+    (`GET https://openrouter.ai/api/v1/models`, fetched server-side, cached 30 min).
+- Settings: `data/settings.json` (600) = `{ provider, model?, anthropicApiKey?,
+  openrouterApiKey? }`, edited on the `/settings` page (gear at the bottom of the activity
+  bar; an in-session dialog shows the same form). Keys are **write-only**: the API returns
+  `hasAnthropicApiKey` / `hasOpenrouterApiKey` booleans, never the value or a mask; error
+  messages are scrubbed of keys. One model for everything (agent, coach, debrief, generator);
+  `default` = the provider default (`claude` CLI default / `claude-sonnet-5` /
+  `anthropic/claude-sonnet-5.5`). The legacy `subscription`/`api-key` + `apiKey` file is
+  migrated on read.
+- Readiness: `GET /api/settings/status` → `{ provider, model, ready, reason? }` (no model
+  call: CLI login for the subscription, key presence + model-id shape for API providers).
+  The status bar and the Generate page show `provider · model`; Generate is disabled (and
+  the server refuses the job) while not ready. `POST /api/settings/test` makes a real tiny
+  call (OpenRouter: `GET /key` + model in the tool list).
+- Tools (every provider): `list_files`, `read_file`, `grep`, and in `edit` mode
   `propose_edit` (shown as a diff, the candidate accepts/rejects) and `run_command`
   (candidate approves; runs in the container; output returned). `chat` mode: read tools only.
-- Model selectable in Settings. The agent gets the brief + open file as context but never
-  hidden data. It behaves like a normal coding assistant (it is not the coach).
+- The agent gets the brief + open file as context but never hidden data. It behaves like a
+  normal coding assistant (it is not the coach).
 
 ## 7. Coach (LLM-as-judge)
 
@@ -176,8 +192,12 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
 
 - Tailnet-only app, single user; still: no host shell (the terminal is a container exec),
   container limits, offline containers, path-safe file API, secrets server-side only.
-- Never read or print dotenv files (agent hook blocks it). Settings live in `data/settings.json`.
+- Never read or print dotenv files (agent hook blocks it). Settings live in `data/settings.json`
+  (mode 600, atomic writes); API keys never leave the server except in the provider's
+  auth header (no echo in responses, logs or error messages). The settings API has the same
+  origin check as the session/agent routes.
 
 ## 10. Out of scope (v1)
 
-Voice "thinking aloud" (STT), multi-user, mobile layout, other LLM vendors.
+Voice "thinking aloud" (STT), multi-user, mobile layout, direct integrations with other LLM
+vendors (they are reachable through OpenRouter), per-use models (one model for everything).

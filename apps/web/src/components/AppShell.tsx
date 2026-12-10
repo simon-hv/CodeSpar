@@ -2,8 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import type { MouseEvent, ReactNode } from 'react';
 import { api } from '../lib/api';
 import { navigate } from '../lib/router';
+import { ProviderStatusItem } from './ProviderStatus';
 
-export type ShellSection = 'problems' | 'generate' | 'history';
+export type ShellSection = 'problems' | 'generate' | 'history' | 'settings';
 
 /** SPA link: plain `<a href>` for middle-click/new tab, pushState on a normal click. */
 export function Link({
@@ -40,7 +41,14 @@ export function Brand() {
   );
 }
 
-const NAV: { section: ShellSection; to: string; label: string; icon: ReactNode }[] = [
+interface NavEntry {
+  section: ShellSection;
+  to: string;
+  label: string;
+  icon: ReactNode;
+}
+
+const NAV: NavEntry[] = [
   {
     section: 'problems',
     to: '/',
@@ -70,6 +78,42 @@ const NAV: { section: ShellSection; to: string; label: string; icon: ReactNode }
     ),
   },
 ];
+
+const SETTINGS_NAV: NavEntry = {
+  section: 'settings',
+  to: '/settings',
+  label: 'Settings',
+  icon: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </>
+  ),
+};
+
+function NavItem({ item, active }: { item: NavEntry; active: boolean }) {
+  return (
+    <Link
+      to={item.to}
+      aria-label={item.label}
+      title={item.label}
+      {...(active ? { 'aria-current': 'page' as const } : {})}
+      className={`group flex h-12 w-12 items-center justify-center border-l-2 ${active ? 'border-ide-accent' : 'border-transparent'}`}
+    >
+      <svg
+        width="22"
+        height="22"
+        viewBox="0 0 24 24"
+        fill="none"
+        strokeWidth="1.6"
+        aria-hidden="true"
+        className={active ? 'stroke-white' : 'stroke-[#858585] group-hover:stroke-ide-text'}
+      >
+        {item.icon}
+      </svg>
+    </Link>
+  );
+}
 
 export interface AppShellProps {
   section: ShellSection;
@@ -105,33 +149,12 @@ export function AppShell({ section, crumb, actions, status, children }: AppShell
           aria-label="Sections"
           className="flex w-12 shrink-0 flex-col items-center border-r border-ide-border bg-ide-bar pt-1"
         >
-          {NAV.map((item) => {
-            const active = item.section === section;
-            return (
-              <Link
-                key={item.section}
-                to={item.to}
-                aria-label={item.label}
-                title={item.label}
-                {...(active ? { 'aria-current': 'page' as const } : {})}
-                className={`group flex h-12 w-12 items-center justify-center border-l-2 ${active ? 'border-ide-accent' : 'border-transparent'}`}
-              >
-                <svg
-                  width="22"
-                  height="22"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  strokeWidth="1.6"
-                  aria-hidden="true"
-                  className={
-                    active ? 'stroke-white' : 'stroke-[#858585] group-hover:stroke-ide-text'
-                  }
-                >
-                  {item.icon}
-                </svg>
-              </Link>
-            );
-          })}
+          {NAV.map((item) => (
+            <NavItem key={item.section} item={item} active={item.section === section} />
+          ))}
+          {/* VS Code puts the gear at the bottom of the activity bar. */}
+          <div className="flex-1" />
+          <NavItem item={SETTINGS_NAV} active={section === 'settings'} />
         </nav>
         <div className="min-w-0 flex-1 overflow-auto">{children}</div>
       </div>
@@ -145,6 +168,7 @@ export function AppShell({ section, crumb, actions, status, children }: AppShell
         )}
         <span className="flex-1" />
         {status}
+        <ProviderStatusItem />
       </footer>
     </div>
   );

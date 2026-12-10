@@ -305,7 +305,7 @@ async function waitForHiddenTests(dataDir: string, id: string): Promise<void> {
 function fakeCoach(replies: string[]): CoachProvider {
   let index = 0;
   return {
-    id: 'api-key',
+    id: 'anthropic-api',
     async stream() {
       const reply = replies[index++];
       if (reply === undefined) throw new Error('no fake coach reply queued');

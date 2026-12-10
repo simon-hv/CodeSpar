@@ -69,7 +69,7 @@ describe.skipIf(!enabled)('session runner (docker)', () => {
         // tests stay fast and never call a real model.
         coach: {
           createProvider: () => ({
-            id: 'api-key',
+            id: 'anthropic-api',
             async stream() {
               return 'not a debrief';
             },
