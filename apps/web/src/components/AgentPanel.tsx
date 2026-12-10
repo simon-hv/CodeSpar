@@ -97,6 +97,20 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
           providerReady: msg.providerReady,
           ...(msg.reason ? { reason: msg.reason } : {}),
         });
+        // (Re)connected: the server says whether a turn is still running. Its missed messages
+        // follow (replayed by seq), so a streaming reply continues in the same bubble.
+        setBusy(msg.busy);
+        if (!msg.busy) assistantId.current = null;
+        if (msg.gap) {
+          setItems((prev) => [
+            ...prev,
+            {
+              kind: 'error',
+              id: newId(),
+              text: 'Part of the agent output was lost while disconnected.',
+            },
+          ]);
+        }
         break;
       case 'text': {
         const id = assistantId.current;
@@ -231,17 +245,18 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
   const submit = useCallback(() => {
     const text = draft.trim();
     if (!text || busy || !ready || notReady) return;
-    setDraft('');
-    setBusy(true);
-    assistantId.current = null;
-    setItems((prev) => [...prev, { kind: 'user', id: newId(), text }]);
-    send({
+    const sent = send({
       type: 'prompt',
       text,
       openFile: activeFile
         ? { path: activeFile.path, content: activeFile.content.slice(0, 500_000) }
         : undefined,
     });
+    if (!sent) return; // keep the draft; the hook shows "Not connected"
+    setDraft('');
+    setBusy(true);
+    assistantId.current = null;
+    setItems((prev) => [...prev, { kind: 'user', id: newId(), text }]);
   }, [activeFile, busy, draft, ready, notReady, send]);
 
   const decide = useCallback(

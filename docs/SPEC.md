@@ -153,6 +153,19 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   (candidate approves; runs in the container; output returned). `chat` mode: read tools only.
 - The agent gets the brief + open file as context but never hidden data. It behaves like a
   normal coding assistant (it is not the coach).
+- Connection resilience (`/ws/sessions/:id/agent`): the path goes through NPM (nginx,
+  `proxy_read_timeout` 90 s) and the Launchpad router, so idle sockets must carry traffic.
+  - Heartbeat: the server sends a WebSocket ping frame on every socket (agent, terminal,
+    session events) every 25 s and terminates peers that miss a pong; the agent client also
+    sends `{type:'ping'}` every 20 s (server answers `pong`) and replaces a socket that has
+    been silent for 45 s.
+  - Resume: turn messages carry a per-session `seq`; the server keeps the latest ones (4 MB
+    per session) and `ready` returns `{ busy, stream, resumeFrom }`. A reconnect sends
+    `?stream=<id>&since=<last seq>` and gets the missed messages replayed (a fresh client
+    mid-turn gets the running turn so far). A turn keeps running for 120 s without any socket
+    before it is stopped.
+  - UI: the "Connection lost; reconnecting…" banner only shows after 3 s offline; the first
+    retry is after 250 ms, then backoff up to 5 s.
 
 ## 7. Coach (LLM-as-judge)
 

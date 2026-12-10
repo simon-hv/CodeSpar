@@ -1,11 +1,14 @@
-import { AgentServerMessage, type AgentClientMessage } from '@mock-coding/shared';
+import type { AgentClientMessage, AgentServerMessage } from '@mock-coding/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { wsUrl } from './api';
+import { createAgentConnection, type AgentConnection, type SocketLike } from './agentConnection';
+
+const OFFLINE_MESSAGE = 'Connection to the agent server lost; reconnecting…';
 
 /**
- * WebSocket to `/ws/sessions/:id/agent`. Reconnects with backoff after an unexpected close
- * (1000/4404 = session ended, stop). A dropped connection mid-turn stops the server turn; the
- * candidate can simply ask again (the event log keeps the transcript).
+ * WebSocket to `/ws/sessions/:id/agent` (logic in agentConnection.ts): heartbeat, reconnect
+ * with replay of the turn messages missed meanwhile, and a banner only after a short grace
+ * delay. An in-flight turn keeps running server-side while the socket is briefly gone.
  */
 export function useAgentSocket(
   sessionId: string,
@@ -13,8 +16,9 @@ export function useAgentSocket(
   onMessage: (msg: AgentServerMessage) => void,
 ) {
   const [connected, setConnected] = useState(false);
-  const [lastError, setLastError] = useState<string | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const connRef = useRef<AgentConnection | null>(null);
   const handler = useRef(onMessage);
   useEffect(() => {
     handler.current = onMessage;
@@ -22,55 +26,32 @@ export function useAgentSocket(
 
   useEffect(() => {
     if (!enabled) return;
-    let ws: WebSocket | undefined;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let stopped = false;
-    let attempt = 0;
-
-    const connect = () => {
-      ws = new WebSocket(wsUrl(`/ws/sessions/${sessionId}/agent`));
-      wsRef.current = ws;
-      ws.onopen = () => {
-        setConnected(true);
-        setLastError(null);
-      };
-      ws.onmessage = (ev) => {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(String(ev.data));
-        } catch {
-          return;
-        }
-        const result = AgentServerMessage.safeParse(parsed);
-        if (result.success) handler.current(result.data);
-      };
-      ws.onclose = (ev) => {
-        setConnected(false);
-        if (stopped || ev.code === 1000 || ev.code === 4404) return;
-        attempt += 1;
-        setLastError('Connection to the agent server lost; reconnecting…');
-        retry = setTimeout(connect, Math.min(5000, 500 * 2 ** attempt));
-      };
-    };
-    connect();
-
+    const conn = createAgentConnection({
+      url: wsUrl(`/ws/sessions/${sessionId}/agent`),
+      // The DOM handler signatures (`this: WebSocket`, Event subclasses) are wider than needed.
+      createSocket: (url) => new WebSocket(url) as unknown as SocketLike,
+      onMessage: (msg) => handler.current(msg),
+      onState: ({ connected: isConnected, status }) => {
+        setConnected(isConnected);
+        setOffline(status === 'offline');
+        if (isConnected) setSendError(null);
+      },
+      log: (message) => console.info(`[agent ws] ${message}`),
+    });
+    connRef.current = conn;
     return () => {
-      stopped = true;
-      clearTimeout(retry);
-      if (ws) {
-        ws.onclose = null;
-        ws.close();
-      }
-      wsRef.current = null;
+      conn.close();
+      connRef.current = null;
       setConnected(false);
+      setOffline(false);
     };
   }, [sessionId, enabled]);
 
   const send = useCallback((msg: AgentClientMessage) => {
-    const ws = wsRef.current;
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
-    else setLastError('Not connected to the agent server.');
+    if (connRef.current?.send(msg)) return true;
+    setSendError('Not connected to the agent server.');
+    return false;
   }, []);
 
-  return { connected, lastError, send };
+  return { connected, lastError: offline ? OFFLINE_MESSAGE : sendError, send };
 }
