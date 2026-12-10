@@ -74,11 +74,9 @@ export async function settingsRoutes(app: FastifyInstance, opts: SettingsRoutesO
         });
         return { models };
       } catch (err) {
-        return reply
-          .code(502)
-          .send({
-            error: err instanceof Error ? err.message : 'OpenRouter model list unavailable',
-          });
+        return reply.code(502).send({
+          error: err instanceof Error ? err.message : 'OpenRouter model list unavailable',
+        });
       }
     },
   );

@@ -14,7 +14,7 @@ export function SettingsPage() {
       <div className="mx-auto flex max-w-[960px] flex-col gap-6 px-8 py-6">
         <SectionHeader as="h1" title="Model provider" />
         <div className="max-w-[420px]">
-          <ProviderStatusPanel />
+          <ProviderStatusPanel label="Active (saved) configuration" showChangeLink={false} />
         </div>
         {settings.isPending ? (
           <p className="text-ide-muted">Loading settings…</p>
@@ -23,8 +23,8 @@ export function SettingsPage() {
             Could not load the settings: {settings.error.message}
           </p>
         ) : (
-          // Keyed on the loaded view so a refetch after another tab saved resets the draft.
-          <SettingsForm key={JSON.stringify(settings.data)} view={settings.data} />
+          // The form keeps its own copy of the view after the first load (saves update it).
+          <SettingsForm view={settings.data} />
         )}
       </div>
     </AppShell>

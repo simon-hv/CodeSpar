@@ -33,11 +33,18 @@ export function ProviderStatusItem() {
  * Generate page block: which provider/model will run the generation, and why it can't when it
  * can't. `ready === false` disables the Generate button (see GeneratePage).
  */
-export function ProviderStatusPanel() {
+export function ProviderStatusPanel({
+  label = 'Model',
+  showChangeLink = true,
+}: {
+  label?: string;
+  /** Off on the Settings page itself. */
+  showChangeLink?: boolean;
+}) {
   const status = useProviderStatus();
   return (
     <div className="flex flex-col gap-1" aria-live="polite">
-      <span className="text-white">Model</span>
+      <span className="text-white">{label}</span>
       {status.isPending ? (
         <span className="text-ide-muted">Checking the provider…</span>
       ) : status.isError ? (
@@ -46,25 +53,35 @@ export function ProviderStatusPanel() {
         </p>
       ) : (
         <>
-          <div className="flex items-center gap-2">
+          <div className="flex items-start gap-2">
             <span
               aria-hidden="true"
-              className={`inline-block size-2 rounded-full ${status.data.ready ? 'bg-ide-ok' : 'bg-ide-warn'}`}
+              className={`mt-1 size-2 shrink-0 rounded-full ${status.data.ready ? 'bg-ide-ok' : 'bg-ide-warn'}`}
             />
-            <span className="truncate font-mono text-xs text-white" data-testid="provider-label">
+            <span
+              className="min-w-0 font-mono text-xs break-all text-white"
+              data-testid="provider-label"
+            >
               {providerLabel(status.data)}
             </span>
             <span className="flex-1" />
-            <Link to="/settings" className="text-ide-link hover:underline">
-              Change
-            </Link>
+            {showChangeLink && (
+              <Link to="/settings" className="shrink-0 text-ide-link hover:underline">
+                Change
+              </Link>
+            )}
           </div>
           {!status.data.ready && (
             <p role="alert" className="leading-normal text-ide-warn">
-              {status.data.reason ?? 'The provider is not ready.'}{' '}
-              <Link to="/settings" className="text-ide-link hover:underline">
-                Open Settings
-              </Link>
+              {status.data.reason ?? 'The provider is not ready.'}
+              {showChangeLink && (
+                <>
+                  {' '}
+                  <Link to="/settings" className="text-ide-link hover:underline">
+                    Open Settings
+                  </Link>
+                </>
+              )}
             </p>
           )}
         </>
