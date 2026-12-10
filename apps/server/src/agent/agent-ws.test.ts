@@ -301,6 +301,37 @@ describe('agent panel over WebSocket', () => {
     }
   });
 
+  it('sends the open file in full again after a new conversation', async () => {
+    const { id } = await createSession('fixture-py');
+    const conn = await connect(id);
+    behavior = async (input) => {
+      input.host.emit({ type: 'text', delta: 'ok' });
+    };
+    captured = [];
+    keepsHistory = true;
+    const openFile = { path: 'src/main.py', content: 'print("hello from run")\n' };
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      conn.send({ type: 'prompt', text: 'before reset', openFile });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+      conn.send({ type: 'reset' });
+      await waitFor(conn.messages, (m) => m.type === 'conversation_reset');
+      conn.send({ type: 'prompt', text: 'after reset', openFile });
+      const end = Date.now() + 8000;
+      while (conn.messages.filter((m) => m.type === 'turn_end').length < 2) {
+        if (Date.now() > end) throw new Error('timed out waiting for turn_end');
+        await sleep(20);
+      }
+
+      expect(captured).toHaveLength(2);
+      expect(captured[1]!.prompt).toContain('print("hello from run")');
+      expect(captured[1]!.prompt).not.toContain('unchanged');
+    } finally {
+      keepsHistory = false;
+      conn.close();
+    }
+  });
+
   it('applies nothing when the candidate is rejected', async () => {
     const { id, dir } = await createSession('fixture-py');
     const conn = await connect(id);

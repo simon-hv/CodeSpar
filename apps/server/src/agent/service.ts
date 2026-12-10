@@ -300,6 +300,8 @@ export class AgentService {
       return false;
     }
     await resetProviderContext({ sessionDir: path.join(this.manager.sessionsDir, sessionId) });
+    // The new conversation has never seen the open file: send it in full on the next turn.
+    this.sentOpenFiles.delete(sessionId);
     await this.manager.logEvent(sessionId, { type: 'agent_conversation_reset' });
     this.emit(sessionId, { type: 'conversation_reset' });
     return true;
