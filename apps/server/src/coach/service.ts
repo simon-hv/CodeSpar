@@ -3,7 +3,8 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { CoachHistoryEntry, CoachReply, CoachSource, Settings } from '@mock-coding/shared';
-import { loadSettings, settingsStatus } from '../settings.js';
+import { loadSettings, resolveModel, settingsStatus } from '../settings.js';
+import { addUsage, emptyUsage, recordUsage, type LlmUsage } from '../llm/usage.js';
 import { readBrief } from '../problems/loader.js';
 import { readEvents } from '../sessions/eventLog.js';
 import type { SessionManager } from '../sessions/manager.js';
@@ -15,8 +16,13 @@ import {
 } from './context.js';
 import { guardReply, type GuardOptions } from './guard.js';
 import { forbiddenCoachText } from './hidden.js';
-import { buildCoachSystemPrompt, buildCoachUserPrompt } from './prompts.js';
-import { createCoachProvider, type CoachProvider, type CoachProviderContext } from './provider.js';
+import { buildCoachPrompt, buildCoachSystemPrompt } from './prompts.js';
+import {
+  createCoachProvider,
+  type CoachProvider,
+  type CoachProviderContext,
+  type CoachTurnInput,
+} from './provider.js';
 import { detectTopic } from './topic.js';
 import { coachHistory } from './history.js';
 import { SilentObserver, type ObserverOptions } from './observer.js';
@@ -24,6 +30,12 @@ import { SilentObserver, type ObserverOptions } from './observer.js';
 /** Shown only when every model attempt was rejected as a spoiler: process-only, no code. */
 const FALLBACK_HINT =
   "Let's slow down: reproduce the failure first — run the failing test, read the exact error, and tell me what you observe. Then show me the current diff and I'll give you the next step.";
+
+/**
+ * Diff vs pristine shown with a hint (≈ 6k tokens). The debrief keeps the larger default: it
+ * grades the final diff, a hint only needs to know where the candidate is.
+ */
+export const COACH_HINT_DIFF_CHARS = 24_000;
 
 export class CoachError extends Error {
   constructor(
@@ -131,7 +143,9 @@ export class CoachService {
       readBrief(problem),
       readInterviewerNotes(problem.dir),
       readSolutionPatch(problem.dir),
-      diffWorkspaces(path.join(problem.dir, 'workspace'), path.join(sessionDir, 'workspace')),
+      diffWorkspaces(path.join(problem.dir, 'workspace'), path.join(sessionDir, 'workspace'), {
+        maxChars: COACH_HINT_DIFF_CHARS,
+      }),
     ]);
 
     const ctx: CoachProviderContext = {
@@ -148,7 +162,7 @@ export class CoachService {
     // echoes a bug id, a later rung or interviewer notes (server-side, never sent back).
     const forbidden: GuardOptions = forbiddenCoachText(problem.manifest, bug, level, notes);
     const topicLabel = bug ? 'a bug in this problem' : detection.topic;
-    const user = buildCoachUserPrompt({
+    const { prompt: user, cachePrefixChars } = buildCoachPrompt({
       brief,
       notes,
       manifest: problem.manifest,
@@ -162,7 +176,48 @@ export class CoachService {
       diff,
     });
 
-    const answer = await this.generate(provider, system, user, solution, forbidden);
+    const started = Date.now();
+    let usage: LlmUsage | undefined;
+    let attempts = 0;
+    const onUsage = (more: LlmUsage) => {
+      usage = addUsage(usage ?? emptyUsage(), more);
+    };
+    const record = (ok: boolean, blocked?: boolean) =>
+      recordUsage(
+        sessionDir,
+        {
+          kind: 'coach',
+          provider: provider.id,
+          model: resolveModel(settings),
+          ok,
+          durationMs: Date.now() - started,
+          promptChars: {
+            system: system.length,
+            prompt: user.length,
+            cachePrefix: cachePrefixChars,
+            brief: brief.length,
+            notes: notes.length,
+            diff: diff.text.length,
+          },
+          ...(usage ? { usage } : {}),
+          extra: { attempts, ...(blocked !== undefined ? { blocked } : {}) },
+        },
+        this.logger,
+      );
+    let answer: Awaited<ReturnType<CoachService['generate']>>;
+    try {
+      answer = await this.generate(provider, system, user, solution, forbidden, {
+        cachePrefixChars,
+        onUsage,
+        onAttempt: () => {
+          attempts += 1;
+        },
+      });
+    } catch (err) {
+      await record(false);
+      throw err;
+    }
+    await record(true, answer.blocked);
     const source: CoachSource = answer.source;
     const ts = new Date().toISOString();
     await this.manager.logEvent(sessionId, {
@@ -196,11 +251,24 @@ export class CoachService {
     user: string,
     solution: string,
     forbidden: GuardOptions,
+    request: {
+      cachePrefixChars?: number;
+      onUsage?: (usage: LlmUsage) => void;
+      onAttempt?: () => void;
+    } = {},
   ): Promise<{ text: string; source: CoachSource; blocked: boolean }> {
     const maxRepairs = this.opts.maxRepairs ?? 2;
     let prompt = user;
     for (let attempt = 0; attempt <= maxRepairs; attempt++) {
-      const text = (await this.callProvider(provider, system, prompt)).trim();
+      request.onAttempt?.();
+      const text = (
+        await this.callProvider(provider, {
+          system,
+          prompt,
+          cachePrefixChars: request.cachePrefixChars,
+          onUsage: request.onUsage,
+        })
+      ).trim();
       const verdict = guardReply(text, solution, forbidden);
       if (verdict.ok) return { text, source: 'model', blocked: false };
       this.logger.warn(
@@ -219,13 +287,12 @@ export class CoachService {
 
   private async callProvider(
     provider: CoachProvider,
-    system: string,
-    prompt: string,
+    input: Omit<CoachTurnInput, 'signal'>,
   ): Promise<string> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.opts.timeoutMs ?? 30_000);
     try {
-      return await provider.stream({ system, prompt, signal: controller.signal });
+      return await provider.stream({ ...input, signal: controller.signal });
     } catch (err) {
       if (controller.signal.aborted) {
         throw new CoachError('Coach timed out. Try again.', 504);

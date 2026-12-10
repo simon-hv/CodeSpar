@@ -187,7 +187,11 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
 - Modes — an **Ask / Agent** toggle in the panel header (like Cursor Ask/Agent, Copilot
   Ask/Agent, Claude Code plan mode):
   - **Ask** (`chat`): read tools only; the agent answers and may show snippets, never edits
-    or runs anything. **Agent** (`edit`): read tools + `propose_edit` and `run_command`.
+    or runs anything. It is an everyday assistant, not the coach (no Socratic refusals), but
+    tuned for a timed exercise: it answers exactly what was asked, briefly, and does not
+    volunteer the full solution, extra steps or unrequested code; an explicit request for the
+    code/fix/solution is honoured. **Agent** (`edit`): read tools + `propose_edit` and
+    `run_command`.
   - The problem's `agent.mode` is the **maximum**: `edit` problems start in Agent and the
     candidate may switch freely; `chat` problems are Ask-only (Agent is disabled; a
     `set_mode: edit` is refused server-side).
@@ -246,6 +250,28 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
     anyway). Refused with an `error` while a turn runs. Mode and auto-accept are kept.
 - The agent gets the brief + open file as context but never hidden data. It behaves like a
   normal coding assistant (it is not the coach).
+- **Token usage** (agent and coach):
+  - Claude subscription calls run isolated (`apps/server/src/llm/sdkIsolation.ts`): no host
+    settings (`settingSources: []`), only our MCP server (`strictMcpConfig`), claude.ai
+    connectors off. Otherwise the CLI loads the account's claude.ai connectors and injects their
+    tool definitions into every call after the first tool call (measured ≈ 340k input tokens
+    per call) — and the candidate's agent must not have those tools anyway.
+  - Open file: inlined up to 40 000 chars (then truncated, the model uses `read_file`). With
+    the subscription (which resumes the conversation) an open file already sent unchanged is
+    referenced by path only (per-session digest, in memory).
+  - Tool output caps: `read_file` 60 000 chars by default (`maxBytes` can ask for more),
+    `grep` 40 000 chars / 100 matches by default, `run_command` first 4 000 + last 12 000 chars.
+  - Anthropic API key: prompt caching — `cache_control` on the system prompt (caches the tool
+    schemas too) and on the last block of the latest message of each tool-loop hop. Coach: on
+    the system prompt and on the stable prefix of the hint prompt (brief + interviewer notes,
+    placed first).
+  - Every agent turn and coach hint appends a line to `data/sessions/<id>/usage.jsonl`
+    (server-side, numbers only): kind, provider, model, mode, ok, duration, prompt-part sizes
+    in chars (system, brief, prompt, open file / notes, diff, cache prefix), the provider's
+    usage (`calls`, `inputTokens`, `outputTokens`, `cacheCreationInputTokens`,
+    `cacheReadInputTokens`, `costUsd` when reported — list price, not what a subscription
+    bills) and extras (tool calls + output chars, open file reused, guard attempts). The same
+    line is logged as `llm usage (agent|coach)` in the server log.
 - Connection resilience (`/ws/sessions/:id/agent`): the path goes through NPM (nginx,
   `proxy_read_timeout` 90 s) and the Launchpad router, so idle sockets must carry traffic.
   - Heartbeat: the server sends a WebSocket ping frame on every socket (agent, terminal,
@@ -270,8 +296,12 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   reading it"). **Never** gives code or the exact fix — enforced by the prompt plus an output
   check (reject/regenerate if the reply contains code blocks or patches matching the
   solution).
-- **Silent observer**: every N events or minutes, writes private notes to
-  `coach-notes.jsonl` (used by the debrief, not shown live).
+  The hint prompt puts the stable part first (brief, interviewer notes) then the question,
+  authorized rung, process snapshot, last 40 events and the diff vs pristine (capped at
+  24 000 chars for a hint; the debrief keeps 40 000).
+- **Silent observer**: every 25 new events or 5 minutes (polled every 5 s, never per
+  keystroke), writes private notes to `coach-notes.jsonl` (used by the debrief, not shown
+  live). The notes are computed from the event log, **without any model call** (0 tokens).
 - **Debrief** (End or timer): runs visible + hidden tests in the container, then produces a
   report: bugs found/fixed, feature status, test results, timeline highlights, and scores
   (1–5 + justification) on the default rubric:

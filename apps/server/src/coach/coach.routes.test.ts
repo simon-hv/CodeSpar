@@ -182,6 +182,26 @@ describe('coach (SPEC §7) with a fake provider', () => {
     // But hidden ids never reach the model either: the prompt uses index/location only.
     expect(prompts[0]).not.toContain('off-by-one-pagination');
     expect(prompts[0]).not.toContain('idempotency-race');
+    // Stable part first (cacheable prefix: brief + notes), then the per-request part.
+    expect(prompts[0]!.startsWith('CANDIDATE-FACING BRIEF')).toBe(true);
+    expect(prompts[0]!.indexOf('INTERVIEWER NOTES')).toBeLessThan(
+      prompts[0]!.indexOf('The candidate asked'),
+    );
+
+    // One usage line per hint (numbers only, nothing from the prompt).
+    const usageRaw = await readFile(path.join(sessionDir(id), 'usage.jsonl'), 'utf8');
+    const usageLines = usageRaw
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(usageLines).toEqual([
+      expect.objectContaining({
+        kind: 'coach',
+        ok: true,
+        extra: { attempts: 1, blocked: false },
+      }),
+    ]);
+    expect(usageRaw).not.toContain('slice end off-by-one');
 
     const events = await readEvents(sessionDir(id));
     const requested = events.find((event) => event.type === 'coach_hint_requested');

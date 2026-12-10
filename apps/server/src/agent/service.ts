@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -16,7 +16,13 @@ import { dockerBackend } from '../sessions/backend.js';
 import { SessionError, type SessionManager } from '../sessions/manager.js';
 import { readBrief } from '../problems/loader.js';
 import { buildSystemPrompt, buildUserPrompt } from './context.js';
-import { createProvider, resetProviderContext, type AgentProvider } from './provider.js';
+import {
+  createProvider,
+  resetProviderContext,
+  type AgentProvider,
+  type AgentTurnResult,
+} from './provider.js';
+import { recordUsage, type UsageLogger } from '../llm/usage.js';
 import { ApprovalHub, type AppliedEdit, type ToolHost } from './tools.js';
 import { readWorkspaceFileIfExists } from '../sessions/paths.js';
 import {
@@ -46,7 +52,12 @@ export interface AgentServiceOptions {
   detachGraceMs?: number;
   /** Replay buffer cap per session (serialized bytes of turn messages). */
   replayBufferBytes?: number;
+  /** Server log for the per-turn token usage line (also written to usage.jsonl). */
+  logger?: UsageLogger;
 }
+
+const digest = (file: OpenFileContext): string =>
+  createHash('sha256').update(file.path).update('\0').update(file.content).digest('hex');
 
 export const DETACH_GRACE_MS = 120_000;
 export const REPLAY_BUFFER_BYTES = 4 * 1024 * 1024;
@@ -96,6 +107,12 @@ export class AgentService {
   private readonly autoAccepts = new Map<string, AgentAutoAccept>();
   /** Applied agent edits that can still be reverted, per session (newest last, capped). */
   private readonly appliedEdits = new Map<string, Map<string, AppliedEdit>>();
+  /**
+   * Digest of the open file last sent in full, per session, for providers that resume the
+   * conversation: an unchanged file is then referenced by path instead of resent each turn.
+   * In memory: after a server restart the file is simply sent again.
+   */
+  private readonly sentOpenFiles = new Map<string, string>();
 
   constructor(private readonly opts: AgentServiceOptions) {}
 
@@ -392,8 +409,14 @@ export class AgentService {
     const brief = await readBrief(problem);
     const hub = new ApprovalHub();
     let fullText = '';
+    let toolCalls = 0;
+    let toolOutputChars = 0;
     const emitter = (msg: AgentServerMessage) => {
       if (msg.type === 'text') fullText += msg.delta;
+      if (msg.type === 'tool_result') {
+        toolCalls += 1;
+        toolOutputChars += msg.output.length;
+      }
       this.emit(sessionId, msg);
     };
 
@@ -423,18 +446,54 @@ export class AgentService {
       mode,
     });
 
+    const openFileDigest = openFile ? digest(openFile) : undefined;
+    const openFileUnchanged = Boolean(
+      provider.keepsHistory &&
+      openFileDigest &&
+      this.sentOpenFiles.get(sessionId) === openFileDigest,
+    );
+    const prompt = buildUserPrompt({ text, openFile, openFileUnchanged });
+    const system = buildSystemPrompt({ brief, mode });
+    const model = resolveModel(settings);
+    const started = Date.now();
+    const recordTurn = (ok: boolean, usage: AgentTurnResult['usage']) =>
+      recordUsage(
+        sessionDir,
+        {
+          kind: 'agent',
+          provider: provider.id,
+          model,
+          mode,
+          ok,
+          durationMs: Date.now() - started,
+          promptChars: {
+            system: system.length,
+            brief: brief.length,
+            prompt: prompt.length,
+            openFile: openFile && !openFileUnchanged ? openFile.content.length : 0,
+          },
+          ...(usage ? { usage } : {}),
+          extra: { toolCalls, toolOutputChars, openFileUnchanged },
+        },
+        this.opts.logger,
+      );
+
     try {
       const result = await provider.streamTurn({
-        prompt: buildUserPrompt({ text, openFile }),
-        system: buildSystemPrompt({ brief, mode }),
-        model: resolveModel(settings),
+        prompt,
+        system,
+        model,
         host,
         signal: controller.signal,
       });
+      if (provider.keepsHistory && openFileDigest)
+        this.sentOpenFiles.set(sessionId, openFileDigest);
+      await recordTurn(true, result.usage);
       await this.manager.logEvent(sessionId, { type: 'agent_response', text: fullText });
       this.emit(sessionId, { type: 'turn_end', stopReason: result.stopReason, ok: true });
       return true;
     } catch (err) {
+      await recordTurn(false, undefined);
       const aborted = controller.signal.aborted;
       await this.manager
         .logEvent(sessionId, { type: 'agent_response', text: fullText })

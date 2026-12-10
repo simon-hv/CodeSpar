@@ -1,6 +1,7 @@
 import { chatCompletion, type ChatMessage, type OpenRouterOptions } from '../llm/openrouter.js';
 import { TOOL_DESCRIPTIONS, executeTool, toolInputSchema, toolsForMode } from './tools.js';
 import type { AgentProvider, AgentTurnInput, AgentTurnResult } from './provider.js';
+import { addUsage, emptyUsage } from '../llm/usage.js';
 
 const MAX_HOPS = 24;
 
@@ -21,6 +22,7 @@ export function createOpenRouterAgentProvider(opts: OpenRouterOptions): AgentPro
       }));
       const messages: ChatMessage[] = [{ role: 'user', content: input.prompt }];
       let text = '';
+      let usage = emptyUsage();
 
       for (let hop = 0; hop < MAX_HOPS; hop++) {
         const res = await chatCompletion(opts, {
@@ -34,8 +36,13 @@ export function createOpenRouterAgentProvider(opts: OpenRouterOptions): AgentPro
             input.host.emit({ type: 'text', delta });
           },
         });
+        usage = addUsage(usage, res.usage ?? { ...emptyUsage(), calls: 1 });
         if (res.toolCalls.length === 0) {
-          return { text, stopReason: res.finishReason === 'length' ? 'max_tokens' : 'end_turn' };
+          return {
+            text,
+            stopReason: res.finishReason === 'length' ? 'max_tokens' : 'end_turn',
+            usage,
+          };
         }
         messages.push({ role: 'assistant', content: res.text, toolCalls: res.toolCalls });
         for (const call of res.toolCalls) {
@@ -47,7 +54,7 @@ export function createOpenRouterAgentProvider(opts: OpenRouterOptions): AgentPro
           });
         }
       }
-      return { text, stopReason: 'max_hops' };
+      return { text, stopReason: 'max_hops', usage };
     },
   };
 }

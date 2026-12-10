@@ -1,5 +1,6 @@
 import type { LlmProviderKind, Settings } from '@mock-coding/shared';
 import { resolveModel } from '../settings.js';
+import type { LlmUsage } from '../llm/usage.js';
 import { createApiKeyProvider } from './api-key.js';
 import { createOpenRouterAgentProvider } from './openrouter.js';
 import { clearAgentSession, createSubscriptionProvider } from './subscription.js';
@@ -21,10 +22,17 @@ export interface AgentTurnResult {
   stopReason: string;
   /** Set by the Agent SDK provider: its session id, used to resume the conversation. */
   sessionId?: string;
+  /** Tokens the provider reported for the whole turn (all tool-loop hops). */
+  usage?: LlmUsage;
 }
 
 export interface AgentProvider {
   readonly id: LlmProviderKind;
+  /**
+   * True when the provider resumes the previous turns' conversation (Agent SDK session): the
+   * service then skips resending an open file the model has already seen unchanged.
+   */
+  readonly keepsHistory?: boolean;
   streamTurn(input: AgentTurnInput): Promise<AgentTurnResult>;
 }
 
