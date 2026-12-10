@@ -232,7 +232,9 @@ describe('OpenRouter agent provider', () => {
       signal: new AbortController().signal,
     });
 
-    expect(result).toEqual({ text: 'The file says hello.', stopReason: 'end_turn' });
+    expect(result).toMatchObject({ text: 'The file says hello.', stopReason: 'end_turn' });
+    // One usage entry per hop (zeros when the stream carries no usage chunk).
+    expect(result.usage?.calls).toBe(2);
     // Ask (chat) mode: only the three read tool schemas are offered (JSON Schema from zod).
     const tools = calls[0]?.body.tools as { function: { name: string } }[];
     expect(tools.map((t) => t.function.name)).toEqual(['list_files', 'read_file', 'grep']);

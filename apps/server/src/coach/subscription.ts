@@ -1,5 +1,7 @@
 import { query, type Options } from '@anthropic-ai/claude-agent-sdk';
 import type { CoachProvider, CoachTurnInput } from './provider.js';
+import { isolatedSdkOptions, subscriptionEnv } from '../llm/sdkIsolation.js';
+import { fromAnthropicUsage } from '../llm/usage.js';
 
 /**
  * Coach provider for the Claude subscription (SPEC §7). Runs the logged-in `claude` CLI through
@@ -21,16 +23,16 @@ export function createCoachSubscriptionProvider(opts: {
         cwd: opts.cwd,
         systemPrompt: { type: 'custom', prompt: input.system },
         tools: [],
+        // No host settings/plugins/claude.ai connectors (llm/sdkIsolation.ts).
+        ...isolatedSdkOptions(),
+        mcpServers: {},
+        // One independent exchange per hint: no transcript to keep on disk.
+        persistSession: false,
         permissionMode: 'bypassPermissions',
         includePartialMessages: true,
         abortController: controller,
-        env: (() => {
-          const env = { ...process.env };
-          // Never let an ambient API key override the subscription login.
-          delete env.ANTHROPIC_API_KEY;
-          delete env.API_BASE_URL;
-          return env;
-        })(),
+        // Never let an ambient API key override the subscription login.
+        env: subscriptionEnv(),
         ...(opts.model ? { model: opts.model } : {}),
       };
 
@@ -56,7 +58,11 @@ export function createCoachSubscriptionProvider(opts: {
             for (const block of message.message.content) {
               if (block.type === 'text') collected += block.text;
             }
-          } else if (message.type === 'result' && message.subtype !== 'success') {
+          } else if (message.type === 'result') {
+            input.onUsage?.(
+              fromAnthropicUsage(message.usage, message.num_turns, message.total_cost_usd),
+            );
+            if (message.subtype === 'success') continue;
             const error = (message as { errors?: { message?: string }[] }).errors?.[0]?.message;
             throw new Error(error || `Coach agent session ended (${message.subtype})`);
           }

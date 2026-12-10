@@ -46,6 +46,7 @@ export async function agentRoutes(app: FastifyInstance, opts: AgentRoutesOptions
     createProvider: opts.createProvider,
     backend: opts.backend,
     detachGraceMs: opts.detachGraceMs,
+    logger: { info: (obj, msg) => app.log.info(obj, msg) },
   });
   app.addHook('onClose', async () => service.close());
   const originHosts = opts.allowedOriginHosts ?? allowedOriginHosts();

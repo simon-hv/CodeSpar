@@ -61,13 +61,29 @@ function proposeBehavior(newContent: string) {
   };
 }
 
+/** Toggled by the history test: the fake then behaves like the resuming SDK provider. */
+let keepsHistory = false;
+
 function scriptedProvider(): AgentProvider {
   return {
     id: 'anthropic-api',
+    get keepsHistory() {
+      return keepsHistory;
+    },
     async streamTurn(input: AgentTurnInput): Promise<AgentTurnResult> {
       captured.push(input);
       await behavior(input);
-      return { text: 'turn finished', stopReason: 'end_turn' };
+      return {
+        text: 'turn finished',
+        stopReason: 'end_turn',
+        usage: {
+          calls: 1,
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheCreationInputTokens: 100,
+          cacheReadInputTokens: 900,
+        },
+      };
     },
   };
 }
@@ -224,6 +240,63 @@ describe('agent panel over WebSocket', () => {
         'changed by agent',
       );
     } finally {
+      conn.close();
+    }
+  });
+
+  it('does not resend an unchanged open file to a resuming provider, and logs usage per turn', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    behavior = async (input) => {
+      input.host.emit({ type: 'text', delta: 'ok' });
+    };
+    captured = [];
+    keepsHistory = true;
+    const file = { path: 'src/main.py', content: 'print("hello from run")\n' };
+    const turn = async (text: string, openFile = file) => {
+      const ends = conn.messages.filter((m) => m.type === 'turn_end').length;
+      conn.send({ type: 'prompt', text, openFile });
+      const end = Date.now() + 8000;
+      while (conn.messages.filter((m) => m.type === 'turn_end').length === ends) {
+        if (Date.now() > end) throw new Error('timed out waiting for turn_end');
+        await sleep(20);
+      }
+    };
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      await turn('first question');
+      await turn('second question');
+      await turn('third question', { ...file, content: 'print("edited")\n' });
+
+      expect(captured).toHaveLength(3);
+      expect(captured[0]!.prompt).toContain('print("hello from run")');
+      // Same file, same content: only its path is referenced.
+      expect(captured[1]!.prompt).not.toContain('print("hello from run")');
+      expect(captured[1]!.prompt).toContain('src/main.py');
+      expect(captured[1]!.prompt).toContain('unchanged');
+      // Edited since: sent again in full.
+      expect(captured[2]!.prompt).toContain('print("edited")');
+
+      const usage = (await readFile(path.join(dir, 'usage.jsonl'), 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(usage).toHaveLength(3);
+      expect(usage[0]).toMatchObject({
+        kind: 'agent',
+        provider: 'anthropic-api',
+        mode: 'edit',
+        ok: true,
+        usage: { calls: 1, inputTokens: 10, cacheReadInputTokens: 900 },
+        extra: { openFileUnchanged: false },
+      });
+      expect(usage[1]).toMatchObject({ extra: { openFileUnchanged: true } });
+      // Numbers only: no prompt text, no hidden data.
+      const raw = await readFile(path.join(dir, 'usage.jsonl'), 'utf8');
+      expect(raw).not.toContain('first question');
+      expect(raw).not.toContain(CANARY);
+    } finally {
+      keepsHistory = false;
       conn.close();
     }
   });

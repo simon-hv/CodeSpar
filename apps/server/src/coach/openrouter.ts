@@ -1,5 +1,6 @@
 import { chatCompletion, type OpenRouterOptions } from '../llm/openrouter.js';
 import type { CoachProvider, CoachTurnInput } from './provider.js';
+import { emptyUsage } from '../llm/usage.js';
 
 /**
  * Coach provider for OpenRouter (SPEC §7). One chat completion with NO tools: the coach cannot
@@ -20,6 +21,7 @@ export function createCoachOpenRouterProvider(
         maxTokens,
         signal: input.signal,
       });
+      input.onUsage?.(res.usage ?? { ...emptyUsage(), calls: 1 });
       if (!res.text.trim()) throw new Error('Coach model returned an empty reply');
       return res.text;
     },

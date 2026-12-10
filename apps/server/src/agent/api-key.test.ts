@@ -168,8 +168,30 @@ describe('API-key provider', () => {
 
     const toolNames = requests[0]!.body.tools.map((t) => t.name).sort();
     expect(toolNames).toEqual(['grep', 'list_files', 'propose_edit', 'read_file', 'run_command']);
-    expect(requests[0]!.body.system).not.toContain(CANARY);
-    expect(requests[0]!.body.messages[0]!.content).toBe('Candidate: what is in a.ts?');
+    expect(JSON.stringify(requests[0]!.body.system)).not.toContain(CANARY);
+    expect(JSON.stringify(requests[0]!.body.system)).toContain('public brief only');
+    // Prompt caching: the system prompt (and the tools before it) is a cache breakpoint …
+    expect(requests[0]!.body.system).toEqual([
+      expect.objectContaining({ type: 'text', cache_control: { type: 'ephemeral' } }),
+    ]);
+    // … and so is the last block of the latest message, on every hop.
+    expect(requests[0]!.body.messages[0]!.content).toEqual([
+      {
+        type: 'text',
+        text: 'Candidate: what is in a.ts?',
+        cache_control: { type: 'ephemeral' },
+      },
+    ]);
+    const secondBody = requests[1]!.body.messages as Message[];
+    const breakpoints = JSON.stringify(secondBody).split('"cache_control"').length - 1;
+    expect(breakpoints).toBe(1);
+    const lastBlocks = secondBody.at(-1)!.content as ContentBlock[];
+    expect(lastBlocks.at(-1)).toMatchObject({
+      type: 'tool_result',
+      cache_control: { type: 'ephemeral' },
+    });
+    // Usage of both hops is summed for the usage log.
+    expect(result.usage?.calls).toBe(2);
 
     // The second request carries the tool_result for the first call.
     const firstMessages = requests[0]!.body.messages as Message[];
@@ -188,7 +210,8 @@ describe('API-key provider', () => {
     );
     expect(block?.tool_use_id).toBe('toolu_1');
     expect(block?.content).toContain('const answer = 42;');
-    expect(firstMessages[0]!.content).toBe('Candidate: what is in a.ts?');
+    expect(JSON.stringify(firstMessages[0]!.content)).toContain('Candidate: what is in a.ts?');
+    // Earlier messages are replayed as-is (no stale cache breakpoint).
     expect(secondMessages[0]!.content).toBe('Candidate: what is in a.ts?');
   });
 });

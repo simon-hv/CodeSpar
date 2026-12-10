@@ -40,6 +40,17 @@ export type ToolName = (typeof TOOL_NAMES)[number];
 const READ_TOOLS: readonly ToolName[] = ['list_files', 'read_file', 'grep'];
 
 /**
+ * Tool output caps (SPEC §6 "Token usage"): every tool result stays in the model's context for
+ * the rest of the turn (and, with the subscription, for the rest of the session), so a single
+ * huge read or test log is paid again on every following call.
+ */
+export const READ_FILE_DEFAULT_CHARS = 60_000;
+export const GREP_MAX_OUTPUT_CHARS = 40_000;
+/** run_command: the start (command echo, first errors) and the end (summary, exit) of the log. */
+export const COMMAND_OUTPUT_HEAD_CHARS = 4_000;
+export const COMMAND_OUTPUT_TAIL_CHARS = 12_000;
+
+/**
  * Tools advertised to the model for a turn. Ask (`chat`) only sees the read tools, so the model
  * answers instead of attempting edits; `executeTool` still refuses write tools outside `edit`.
  */
@@ -51,7 +62,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   list_files:
     'List files and directories under a workspace path. Returns one line per entry: "d <path>/" or "f <path> (<bytes> bytes)". Ignores node_modules, .git, build output and other noise directories. Use it to orient yourself before reading.',
   read_file:
-    'Read a UTF-8 text file from the workspace and return its content. At most 200 000 characters (or maxBytes) are returned; larger files are truncated with a note.',
+    'Read a UTF-8 text file from the workspace and return its content. At most 60 000 characters (or maxBytes) are returned; larger files are truncated with a note.',
   grep: 'Search file contents with a regular expression. Returns matching lines as path:line:text, with up to "context" surrounding lines. Skips node_modules, .git and other ignored directories, symlinks and binary files.',
   propose_edit:
     'Propose a change to a workspace file. The candidate sees a diff and must Accept it (the edit is applied) or Reject it (nothing changes). Provide either the full new "content", or a unique "oldString" plus the "newString" to replace. Available in edit mode only.',
@@ -65,14 +76,14 @@ const listFilesSchema = z.object({
 });
 const readFileSchema = z.object({
   path: z.string().min(1).max(1024),
-  maxBytes: z.number().int().min(1).max(MAX_FILE_BYTES).default(200_000),
+  maxBytes: z.number().int().min(1).max(MAX_FILE_BYTES).default(READ_FILE_DEFAULT_CHARS),
 });
 const grepSchema = z.object({
   pattern: z.string().min(1).max(500),
   path: z.string().min(1).max(1024).default('.'),
   context: z.number().int().min(0).max(20).default(0),
   caseSensitive: z.boolean().default(false),
-  maxMatches: z.number().int().min(1).max(500).default(200),
+  maxMatches: z.number().int().min(1).max(500).default(100),
 });
 const proposeEditSchema = z.object({
   path: z.string().min(1).max(1024),
@@ -224,6 +235,13 @@ function truncated(text: string, max: number, note: string): string {
   return `${text.slice(0, max)}\n\n[${note}: showing ${max} of ${text.length} characters]`;
 }
 
+/** Keeps the first `head` and last `tail` characters, with a note in between. Exported for tests. */
+export function headTail(text: string, head: number, tail: number): string {
+  if (text.length <= head + tail) return text;
+  const omitted = text.length - head - tail;
+  return `${text.slice(0, head)}\n\n[… ${omitted} characters of output omitted …]\n\n${text.slice(-tail)}`;
+}
+
 function isNotFound(err: unknown): boolean {
   return (err as { statusCode?: number }).statusCode === 404;
 }
@@ -261,13 +279,14 @@ async function grepWorkspace(host: ToolHost, args: z.infer<typeof grepSchema>): 
   const lines: string[] = [];
   let matches = 0;
   let truncated = false;
-  const MAX_OUTPUT = 120_000;
+  let outputChars = 0;
   const push = (line: string) => {
-    if (lines.join('\n').length > MAX_OUTPUT) {
+    if (outputChars + line.length > GREP_MAX_OUTPUT_CHARS) {
       truncated = true;
       return false;
     }
     lines.push(line);
+    outputChars += line.length + 1;
     return true;
   };
 
@@ -512,7 +531,7 @@ async function runCommand(
     const exitCode = await handle.done;
     const durationMs = Date.now() - started;
     const output = chunks.join('');
-    const tail = truncated(output, 30_000, 'output');
+    const tail = headTail(output, COMMAND_OUTPUT_HEAD_CHARS, COMMAND_OUTPUT_TAIL_CHARS);
     return {
       text: `${tail}\n\n[exit code ${exitCode ?? '?'} · ${(durationMs / 1000).toFixed(1)}s${killed ? ' · timed out/killed' : ''}]`,
       isError: exitCode !== 0,

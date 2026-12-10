@@ -1,5 +1,6 @@
 import type { OpenRouterModel } from '@mock-coding/shared';
 import type { CompletionRequest, LlmProvider } from './provider.js';
+import { fromOpenAiUsage, type LlmUsage } from './usage.js';
 
 /**
  * OpenRouter (SPEC §6): OpenAI-compatible `/chat/completions`, always streamed (long generator
@@ -43,6 +44,8 @@ export interface ChatResponse {
   toolCalls: ToolCall[];
   /** OpenAI finish reason: `stop`, `tool_calls`, `length`, … */
   finishReason: string;
+  /** Token usage from the final stream chunk, when OpenRouter sends it. */
+  usage?: LlmUsage;
 }
 
 export interface OpenRouterOptions {
@@ -101,6 +104,8 @@ export function buildChatBody(model: string, req: ChatRequest): Record<string, u
     model,
     messages,
     stream: true,
+    // Token accounting in the final chunk (SPEC §6 "Token usage").
+    usage: { include: true },
     ...(req.maxTokens ? { max_tokens: req.maxTokens } : {}),
     ...(req.tools?.length
       ? {
@@ -129,6 +134,7 @@ function parseArguments(args: string): unknown {
 
 interface StreamChunk {
   error?: { message?: string; code?: number | string };
+  usage?: unknown;
   choices?: {
     delta?: {
       content?: string | null;
@@ -173,6 +179,7 @@ export async function chatCompletion(
 
   let text = '';
   let finishReason = 'stop';
+  let usage: LlmUsage | undefined;
   const calls = new Map<number, { id: string; name: string; args: string }>();
 
   const consume = (data: string) => {
@@ -187,6 +194,7 @@ export async function chatCompletion(
         `OpenRouter stream error: ${redactSecret(String(chunk.error.message ?? 'unknown'), opts.apiKey)}`,
       );
     }
+    if (chunk.usage) usage = fromOpenAiUsage(chunk.usage);
     const choice = chunk.choices?.[0];
     if (!choice) return;
     if (choice.finish_reason) finishReason = choice.finish_reason;
@@ -236,7 +244,7 @@ export async function chatCompletion(
       name: call.name,
       input: parseArguments(call.args),
     }));
-  return { text, toolCalls, finishReason };
+  return { text, toolCalls, finishReason, ...(usage ? { usage } : {}) };
 }
 
 /** `{"error":{"message":"…"}}` → the message; anything else as-is. */

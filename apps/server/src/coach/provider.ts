@@ -1,6 +1,7 @@
 import type { LlmProviderKind, Settings } from '@mock-coding/shared';
 import { subscriptionModel } from '../agent/provider.js';
 import { resolveModel } from '../settings.js';
+import type { LlmUsage } from '../llm/usage.js';
 import { createCoachApiKeyProvider } from './api-key.js';
 import { createCoachOpenRouterProvider } from './openrouter.js';
 import { createCoachSubscriptionProvider } from './subscription.js';
@@ -10,6 +11,13 @@ export interface CoachTurnInput {
   system: string;
   prompt: string;
   signal: AbortSignal;
+  /**
+   * Length of `prompt`'s stable prefix (same for every request of the session). API-key
+   * providers put a prompt-cache breakpoint there; the others ignore it.
+   */
+  cachePrefixChars?: number;
+  /** Called with the tokens the provider reported for this request (SPEC §6 "Token usage"). */
+  onUsage?: (usage: LlmUsage) => void;
 }
 
 export interface CoachProvider {
