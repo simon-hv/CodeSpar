@@ -34,6 +34,16 @@ export const TOOL_NAMES = [
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
+const READ_TOOLS: readonly ToolName[] = ['list_files', 'read_file', 'grep'];
+
+/**
+ * Tools advertised to the model for a turn. Ask (`chat`) only sees the read tools, so the model
+ * answers instead of attempting edits; `executeTool` still refuses write tools outside `edit`.
+ */
+export function toolsForMode(mode: AgentPanelMode): readonly ToolName[] {
+  return mode === 'edit' ? TOOL_NAMES : READ_TOOLS;
+}
+
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   list_files:
     'List files and directories under a workspace path. Returns one line per entry: "d <path>/" or "f <path> (<bytes> bytes)". Ignores node_modules, .git, build output and other noise directories. Use it to orient yourself before reading.',
@@ -310,7 +320,7 @@ async function proposeEdit(
 ): Promise<ToolResult> {
   if (host.mode !== 'edit') {
     return {
-      text: 'propose_edit is unavailable in chat mode: this session is read-only. The agent can only list/read/search files. Switch to edit mode if the candidate may change code.',
+      text: 'propose_edit is unavailable in Ask mode: the agent can only list/read/search files. The candidate can switch the panel to Agent mode (if the problem allows it) to let you propose edits.',
       isError: false,
     };
   }
@@ -400,7 +410,7 @@ async function runCommand(
 ): Promise<ToolResult> {
   if (host.mode !== 'edit') {
     return {
-      text: 'run_command is unavailable in chat mode: this session is read-only. Switch to edit mode if the candidate may run commands.',
+      text: 'run_command is unavailable in Ask mode. The candidate can switch the panel to Agent mode (if the problem allows it) to let you run commands.',
       isError: false,
     };
   }

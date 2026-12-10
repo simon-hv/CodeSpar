@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AgentPanelMode } from './agent.js';
 import { ProblemId } from './problem.js';
 import { FileChangeKind, RunCommandName, SessionEndReason } from './session.js';
 
@@ -68,7 +69,15 @@ export const SessionEventBody = z.discriminatedUnion('type', [
   }),
 
   // ---- candidate's agent (SPEC §6) ----
-  z.object({ type: z.literal('agent_prompt'), text, openFile: text.optional() }),
+  /** `mode`: Ask (`chat`) or Agent (`edit`) at the time of the prompt. */
+  z.object({
+    type: z.literal('agent_prompt'),
+    text,
+    openFile: text.optional(),
+    mode: AgentPanelMode.optional(),
+  }),
+  /** The candidate flipped the Ask/Agent toggle in the agent panel. */
+  z.object({ type: z.literal('agent_mode_changed'), from: AgentPanelMode, to: AgentPanelMode }),
   z.object({ type: z.literal('agent_response'), text }),
   z.object({
     type: z.literal('agent_tool_call'),

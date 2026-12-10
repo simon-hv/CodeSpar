@@ -2,7 +2,13 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk';
 import { AGENT_MCP_SERVER } from '@mock-coding/shared';
-import { TOOL_DESCRIPTIONS, TOOL_NAMES, executeTool, toolSchemas, type ToolName } from './tools.js';
+import {
+  TOOL_DESCRIPTIONS,
+  executeTool,
+  toolSchemas,
+  toolsForMode,
+  type ToolName,
+} from './tools.js';
 import type { AgentProvider, AgentTurnInput, AgentTurnResult } from './provider.js';
 import { z } from 'zod';
 
@@ -39,7 +45,7 @@ export function createSubscriptionProvider(opts: {
       const mcpServer = createSdkMcpServer({
         name: AGENT_MCP_SERVER,
         version: '1.0.0',
-        tools: TOOL_NAMES.map((name) =>
+        tools: toolsForMode(host.mode).map((name) =>
           tool(name, TOOL_DESCRIPTIONS[name], rawShape(name), (args: unknown) =>
             executeTool(host, name, args).then((result) => ({
               content: [{ type: 'text' as const, text: result.text }],
@@ -59,7 +65,7 @@ export function createSubscriptionProvider(opts: {
         mcpServers: { [AGENT_MCP_SERVER]: mcpServer },
         tools: [],
         permissionMode: 'bypassPermissions',
-        allowedTools: TOOL_NAMES.map((name) => `mcp__${AGENT_MCP_SERVER}__${name}`),
+        allowedTools: toolsForMode(host.mode).map((name) => `mcp__${AGENT_MCP_SERVER}__${name}`),
         includePartialMessages: true,
         maxTurns: 32,
         abortController: controller,

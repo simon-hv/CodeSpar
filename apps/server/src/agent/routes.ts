@@ -73,6 +73,8 @@ export async function agentRoutes(app: FastifyInstance, opts: AgentRoutesOptions
         else if (msg.type === 'approval')
           service.decideApproval(req.params.id, msg.proposalId, msg.decision);
         else if (msg.type === 'stop') service.stopTurn(req.params.id);
+        else if (msg.type === 'set_mode')
+          void service.setMode(req.params.id, msg.mode).catch(() => undefined);
       });
 
       socket.on('close', () => {

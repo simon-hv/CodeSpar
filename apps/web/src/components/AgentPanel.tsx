@@ -36,7 +36,7 @@ interface ProposalItem {
 }
 
 type Item =
-  | { kind: 'user'; id: string; text: string }
+  | { kind: 'user'; id: string; text: string; mode?: Mode }
   | { kind: 'assistant'; id: string; text: string }
   | ToolItem
   | ProposalItem
@@ -73,6 +73,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
     provider: LlmProviderKind;
     model: string;
     mode: Mode;
+    maxMode: Mode;
     providerReady: boolean;
     reason?: string;
   } | null>(null);
@@ -94,9 +95,13 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
           provider: msg.provider,
           model: msg.model,
           mode: msg.mode,
+          maxMode: msg.maxMode,
           providerReady: msg.providerReady,
           ...(msg.reason ? { reason: msg.reason } : {}),
         });
+        break;
+      case 'mode':
+        setReady((prev) => (prev ? { ...prev, mode: msg.mode, maxMode: msg.maxMode } : prev));
         break;
       case 'text': {
         const id = assistantId.current;
@@ -234,7 +239,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
     setDraft('');
     setBusy(true);
     assistantId.current = null;
-    setItems((prev) => [...prev, { kind: 'user', id: newId(), text }]);
+    setItems((prev) => [...prev, { kind: 'user', id: newId(), text, mode: ready.mode }]);
     send({
       type: 'prompt',
       text,
@@ -261,7 +266,13 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
         <span className="truncate font-mono text-[10px] text-ide-muted">
           {provider?.model ?? ''}
         </span>
-        <span className={chip}>{ready?.mode ?? '…'}</span>
+        <ModeToggle
+          mode={ready?.mode ?? null}
+          maxMode={ready?.maxMode ?? null}
+          disabled={!live || !connected || !ready}
+          busy={busy}
+          onChange={(mode) => send({ type: 'set_mode', mode })}
+        />
         <button
           type="button"
           onClick={onOpenSettings}
@@ -274,15 +285,20 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
       <div className="flex-1 space-y-2 overflow-auto p-2">
         {items.length === 0 && (
           <div className="m-1 rounded border border-ide-border bg-ide-bg p-2 text-[11px] leading-relaxed text-ide-muted">
-            {ready?.mode === 'chat' ? (
+            {ready?.maxMode === 'chat' ? (
               <>
-                Read-only session: the agent can list/read/search files but cannot propose edits or
-                run commands.
+                This problem only allows <b>Ask</b>: the agent can list/read/search files and
+                answer, but cannot propose edits or run commands.
+              </>
+            ) : ready?.mode === 'chat' ? (
+              <>
+                <b>Ask</b> mode: the agent reads files and answers, it never edits or runs anything.
+                Switch to <b>Agent</b> to let it propose diffs and commands.
               </>
             ) : (
               <>
-                Ask the agent about the brief or the open file. In edit mode it can propose diffs
-                (you accept/reject) and run commands (you approve).
+                <b>Agent</b> mode: the agent can propose diffs (you accept/reject) and run commands
+                (you approve). Switch to <b>Ask</b> for read-only questions.
               </>
             )}
             {notReady && (
@@ -301,6 +317,11 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
                   key={item.id}
                   className="ml-6 rounded bg-ide-accent px-2 py-1.5 text-xs text-white whitespace-pre-wrap"
                 >
+                  {item.mode && (
+                    <span className="mr-1.5 rounded bg-black/25 px-1 py-px align-middle text-[9px] font-semibold uppercase tracking-wider">
+                      {item.mode === 'edit' ? 'Agent' : 'Ask'}
+                    </span>
+                  )}
                   {item.text}
                 </div>
               );
@@ -396,6 +417,64 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
         </div>
       </form>
     </aside>
+  );
+}
+
+const MODE_OPTIONS: { mode: Mode; label: string; hint: string }[] = [
+  { mode: 'chat', label: 'Ask', hint: 'Ask: read-only, the agent reads files and answers' },
+  {
+    mode: 'edit',
+    label: 'Agent',
+    hint: 'Agent: the agent may propose edits and commands (you approve each one)',
+  },
+];
+
+/** Ask/Agent segmented toggle. The problem's mode is the maximum: Agent is disabled on chat-only problems. */
+function ModeToggle({
+  mode,
+  maxMode,
+  disabled,
+  busy,
+  onChange,
+}: {
+  mode: Mode | null;
+  maxMode: Mode | null;
+  disabled: boolean;
+  busy: boolean;
+  onChange: (mode: Mode) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Agent mode"
+      className="flex shrink-0 overflow-hidden rounded border border-ide-border"
+    >
+      {MODE_OPTIONS.map((option) => {
+        const locked = option.mode === 'edit' && maxMode === 'chat';
+        const selected = mode === option.mode;
+        const title = locked
+          ? 'This problem only allows Ask mode'
+          : `${option.hint}${busy ? ' (applies from your next message)' : ''}`;
+        return (
+          <button
+            key={option.mode}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            title={title}
+            disabled={disabled || locked}
+            onClick={() => {
+              if (!selected) onChange(option.mode);
+            }}
+            className={`px-1.5 py-0.5 text-[10px] font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
+              selected ? 'bg-ide-accent text-white' : 'bg-ide-bar text-ide-muted hover:text-white'
+            }`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

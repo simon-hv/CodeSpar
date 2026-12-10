@@ -159,6 +159,14 @@ export interface ProcessSnapshot {
   fastCommandApprovals: number;
   fastestDecisionMs?: number;
   vagueAgentPrompts: number;
+  /** Ask/Agent toggle usage (SPEC §6): prompts per mode, switches, and whether the candidate
+   * asked (read-only) before the agent first proposed an edit/command. */
+  agentModes: {
+    askPrompts: number;
+    agentPrompts: number;
+    switches: number;
+    askedBeforeFirstProposal: boolean;
+  };
   testRuns: number;
   passingTestRuns: number;
   lastTestRun?: { exitCode: number | null; durationMs: number; at: string };
@@ -177,6 +185,9 @@ function clip(value: string, max = 400): string {
   const one = value.replace(/\s+/g, ' ').trim();
   return one.length <= max ? one : `${one.slice(0, max - 1)}…`;
 }
+
+/** Candidate-facing names of the agent modes (`chat` = Ask, `edit` = Agent). */
+const agentModeLabel = (mode: 'chat' | 'edit'): string => (mode === 'edit' ? 'agent' : 'ask');
 
 /** One log line per event, with the fields the coach cares about (huge diffs trimmed). */
 export function compactEvent(event: SessionEvent): string {
@@ -207,9 +218,11 @@ export function compactEvent(event: SessionEvent): string {
         event.timedOut ? ' (timeout)' : ''
       }${event.cancelled ? ' (cancelled)' : ''}`;
     case 'agent_prompt':
-      return `${time} agent_prompt ${JSON.stringify(clip(event.text, 300))}${
+      return `${time} agent_prompt${event.mode ? ` [${agentModeLabel(event.mode)}]` : ''} ${JSON.stringify(clip(event.text, 300))}${
         event.openFile ? ` open=${event.openFile}` : ''
       }`;
+    case 'agent_mode_changed':
+      return `${time} agent_mode ${agentModeLabel(event.from)} -> ${agentModeLabel(event.to)}`;
     case 'agent_response':
       return `${time} agent_response (${event.text.length} chars)`;
     case 'agent_tool_call':
@@ -302,6 +315,21 @@ export function buildProcessSnapshot(
       e.openFile === undefined,
   ).length;
 
+  const firstProposalIndex = events.findIndex(
+    (e) => e.type === 'diff_proposed' || e.type === 'command_proposed',
+  );
+  const agentModes = {
+    askPrompts: events.filter((e) => e.type === 'agent_prompt' && e.mode === 'chat').length,
+    agentPrompts: events.filter((e) => e.type === 'agent_prompt' && e.mode === 'edit').length,
+    switches: events.filter((e) => e.type === 'agent_mode_changed').length,
+    askedBeforeFirstProposal: events.some(
+      (e, index) =>
+        e.type === 'agent_prompt' &&
+        e.mode === 'chat' &&
+        (firstProposalIndex === -1 || index < firstProposalIndex),
+    ),
+  };
+
   const testRuns = events.filter(
     (e): e is Extract<SessionEvent, { type: 'run_finished' }> =>
       e.type === 'run_finished' && e.command === 'test',
@@ -353,6 +381,7 @@ export function buildProcessSnapshot(
     fastCommandApprovals,
     fastestDecisionMs,
     vagueAgentPrompts,
+    agentModes,
     testRuns: testRuns.length,
     passingTestRuns,
     lastTestRun:
@@ -383,6 +412,7 @@ export function formatProcessSnapshot(snapshot: ProcessSnapshot): string {
         : '') +
       `; ${snapshot.fastCommandApprovals} command(s) approved in < 5 s`,
     `vague agent prompts (< 8 words, no open file): ${snapshot.vagueAgentPrompts}`,
+    `agent modes: ${snapshot.agentModes.askPrompts} Ask (read-only) prompt(s), ${snapshot.agentModes.agentPrompts} Agent prompt(s), ${snapshot.agentModes.switches} switch(es); asked before the first proposed edit/command: ${snapshot.agentModes.askedBeforeFirstProposal ? 'yes' : 'no'}`,
     `test runs: ${snapshot.testRuns} (${snapshot.passingTestRuns} passing)` +
       (snapshot.lastTestRun
         ? `; last ${snapshot.lastTestRun.exitCode === 0 ? 'passed' : 'failed'} (${snapshot.lastTestRun.durationMs} ms) at ${snapshot.lastTestRun.at}`

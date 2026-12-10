@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AgentServerMessage, SessionEventBody } from '@mock-coding/shared';
 import type { ContainerBackend } from '../sessions/backend.js';
 import { writeWorkspaceFile } from '../sessions/paths.js';
-import { ApprovalHub, executeTool, toolBaseName, type ToolHost } from './tools.js';
+import { ApprovalHub, executeTool, toolBaseName, toolsForMode, type ToolHost } from './tools.js';
 
 let tmp: string;
 let workspace: string;
@@ -171,17 +171,17 @@ describe('agent tools', () => {
     expect(proposal.type === 'proposal' && proposal.proposalId).toBeTruthy();
   });
 
-  it('is read-only in chat mode for edits and commands', async () => {
+  it('is read-only in Ask (chat) mode for edits and commands', async () => {
     const { host, hub, emitted } = makeHost({ mode: 'chat' });
     const edit = await executeTool(host, 'propose_edit', { path: 'src/a.ts', content: 'x' });
     expect(edit.isError).toBe(false);
-    expect(edit.text).toContain('chat mode');
+    expect(edit.text).toContain('Ask mode');
     expect(emitted.some((m) => m.type === 'proposal')).toBe(false);
     expect(hub.pendingCount).toBe(0);
 
     const cmd = await executeTool(host, 'run_command', { command: 'rm -rf /' });
     expect(cmd.isError).toBe(false);
-    expect(cmd.text).toContain('chat mode');
+    expect(cmd.text).toContain('Ask mode');
     expect(emitted.some((m) => m.type === 'proposal')).toBe(false);
   });
 
@@ -232,5 +232,10 @@ describe('agent tools', () => {
     expect(toolBaseName('mcp__workspace__read_file')).toBe('read_file');
     expect(toolBaseName('run_command')).toBe('run_command');
     expect(toolBaseName('bash')).toBeNull();
+  });
+
+  it('only advertises read tools in Ask mode', () => {
+    expect(toolsForMode('chat')).toEqual(['list_files', 'read_file', 'grep']);
+    expect(toolsForMode('edit')).toEqual(expect.arrayContaining(['propose_edit', 'run_command']));
   });
 });

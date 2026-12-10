@@ -262,4 +262,76 @@ describe('agent panel over WebSocket', () => {
       conn.close();
     }
   });
+
+  it('switches an edit problem to Ask: read-only turn, mode logged and broadcast', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    const other = await connect(id);
+    behavior = proposeBehavior('print("should not land")\n');
+    captured = [];
+    try {
+      const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
+      expect(ready.type === 'ready' && ready.mode).toBe('edit');
+      expect(ready.type === 'ready' && ready.maxMode).toBe('edit');
+
+      conn.send({ type: 'set_mode', mode: 'chat' });
+      const changed = await waitFor(other.messages, (m) => m.type === 'mode');
+      expect(changed.type === 'mode' && changed.mode).toBe('chat');
+
+      conn.send({ type: 'prompt', text: 'Please change main.py' });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+
+      expect(captured).toHaveLength(1);
+      expect(captured[0]!.host.mode).toBe('chat');
+      expect(captured[0]!.system).toContain('MODE: Ask');
+      expect(conn.messages.some((m) => m.type === 'proposal')).toBe(false);
+      expect(await readFile(path.join(dir, 'workspace', 'src', 'main.py'), 'utf8')).toBe(
+        'print("hello from run")\n',
+      );
+
+      // A reconnecting tab gets the current selection, not the problem default.
+      const late = await connect(id);
+      const lateReady = await waitFor(late.messages, (m) => m.type === 'ready');
+      expect(lateReady.type === 'ready' && lateReady.mode).toBe('chat');
+      late.close();
+
+      conn.send({ type: 'set_mode', mode: 'edit' });
+      await waitFor(conn.messages, (m) => m.type === 'mode' && m.mode === 'edit');
+
+      const events = await readEvents(dir);
+      const switches = events.filter((e) => e.type === 'agent_mode_changed');
+      expect(switches.map((e) => e.type === 'agent_mode_changed' && `${e.from}->${e.to}`)).toEqual([
+        'edit->chat',
+        'chat->edit',
+      ]);
+      const prompt = events.find((e) => e.type === 'agent_prompt');
+      expect(prompt?.type === 'agent_prompt' && prompt.mode).toBe('chat');
+    } finally {
+      conn.close();
+      other.close();
+    }
+  });
+
+  it('keeps a chat-only problem in Ask: set_mode edit is refused', async () => {
+    const { id, dir } = await createSession('fixture-chat');
+    const conn = await connect(id);
+    captured = [];
+    behavior = async () => undefined;
+    try {
+      const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
+      expect(ready.type === 'ready' && ready.maxMode).toBe('chat');
+      conn.send({ type: 'set_mode', mode: 'edit' });
+      await waitFor(conn.messages, (m) => m.type === 'error');
+      const mode = await waitFor(conn.messages, (m) => m.type === 'mode');
+      expect(mode.type === 'mode' && mode.mode).toBe('chat');
+
+      conn.send({ type: 'prompt', text: 'Hello' });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+      expect(captured[0]!.host.mode).toBe('chat');
+      const events = await readEvents(dir);
+      expect(events.some((e) => e.type === 'agent_mode_changed')).toBe(false);
+    } finally {
+      conn.close();
+    }
+  });
 });

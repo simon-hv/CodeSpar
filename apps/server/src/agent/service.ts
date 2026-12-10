@@ -1,6 +1,12 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import type { AgentServerMessage, OpenFileContext, Settings } from '@mock-coding/shared';
+import {
+  clampAgentMode,
+  type AgentPanelMode,
+  type AgentServerMessage,
+  type OpenFileContext,
+  type Settings,
+} from '@mock-coding/shared';
 import type { ContainerBackend } from '../sessions/backend.js';
 import { dockerBackend } from '../sessions/backend.js';
 import { SessionError, type SessionManager } from '../sessions/manager.js';
@@ -41,6 +47,8 @@ interface TurnState {
 export class AgentService {
   private readonly turns = new Map<string, TurnState>();
   private readonly emitters = new Map<string, Set<(msg: AgentServerMessage) => void>>();
+  /** Ask/Agent selection per session (in memory; absent = the problem's maximum). */
+  private readonly modes = new Map<string, AgentPanelMode>();
 
   constructor(private readonly opts: AgentServiceOptions) {}
 
@@ -65,6 +73,40 @@ export class AgentService {
     };
   }
 
+  /** The Ask/Agent selection, clamped to the problem's `agent.mode` (the maximum). */
+  currentMode(sessionId: string, maxMode: AgentPanelMode): AgentPanelMode {
+    return clampAgentMode(this.modes.get(sessionId) ?? maxMode, maxMode);
+  }
+
+  /**
+   * Ask/Agent toggle. Logs `agent_mode_changed` and broadcasts the new mode to every tab. A
+   * request above the problem's maximum is refused (the panel disables that option anyway). A
+   * running turn keeps the mode it started with.
+   */
+  async setMode(sessionId: string, requested: AgentPanelMode): Promise<boolean> {
+    let maxMode: AgentPanelMode;
+    try {
+      maxMode = this.manager.agentRuntime(sessionId).mode;
+    } catch {
+      return false;
+    }
+    const from = this.currentMode(sessionId, maxMode);
+    const to = clampAgentMode(requested, maxMode);
+    if (to !== requested) {
+      this.emit(sessionId, {
+        type: 'error',
+        message: 'This problem only allows Ask mode: the agent cannot edit files or run commands.',
+        retryable: false,
+      });
+    }
+    if (to !== from) {
+      this.modes.set(sessionId, to);
+      await this.manager.logEvent(sessionId, { type: 'agent_mode_changed', from, to });
+    }
+    this.emit(sessionId, { type: 'mode', mode: to, maxMode });
+    return to === requested;
+  }
+
   async ready(sessionId: string): Promise<AgentServerMessage> {
     const runtime = this.manager.agentRuntime(sessionId);
     const settings = await loadSettings(this.opts.dataDir);
@@ -73,7 +115,8 @@ export class AgentService {
       type: 'ready',
       provider: status.provider,
       model: status.model,
-      mode: runtime.mode,
+      mode: this.currentMode(sessionId, runtime.mode),
+      maxMode: runtime.mode,
       providerReady: status.ready,
       ...(status.reason ? { reason: status.reason } : {}),
     };
@@ -126,6 +169,8 @@ export class AgentService {
       ? this.opts.createProvider(settings, { sessionDir, agentCwd })
       : createProvider(settings, { sessionDir, agentCwd });
 
+    // Fixed for the whole turn: a toggle mid-turn applies from the next prompt.
+    const mode = this.currentMode(sessionId, runtime.mode);
     const problem = this.manager.problemOf(sessionId);
     const brief = await readBrief(problem);
     const hub = new ApprovalHub();
@@ -140,7 +185,7 @@ export class AgentService {
       workspaceDir: runtime.workspaceDir,
       containerId: runtime.containerId,
       backend: this.opts.backend ?? dockerBackend,
-      mode: runtime.mode,
+      mode,
       emit: emitter,
       logEvent: (body) => this.manager.logEvent(sessionId, body),
       writeFile: (rel, content) => this.manager.writeFile(sessionId, rel, content, 'agent'),
@@ -154,12 +199,13 @@ export class AgentService {
       type: 'agent_prompt',
       text,
       openFile: openFile?.path,
+      mode,
     });
 
     try {
       const result = await provider.streamTurn({
         prompt: buildUserPrompt({ text, openFile }),
-        system: buildSystemPrompt({ brief, mode: runtime.mode }),
+        system: buildSystemPrompt({ brief, mode }),
         model: resolveModel(settings),
         host,
         signal: controller.signal,

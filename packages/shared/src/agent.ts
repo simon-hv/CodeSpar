@@ -8,8 +8,18 @@ import { LlmProviderKind } from './settings.js';
  * gets the readiness flag below.
  */
 
+/**
+ * `chat` = Ask (read tools only, answers only); `edit` = Agent (may also propose edits and run
+ * commands, each approved by the candidate). The problem's `agent.mode` is the maximum: the
+ * candidate switches between the two in the panel, but a `chat` problem cannot go to `edit`.
+ */
 export const AgentPanelMode = z.enum(['chat', 'edit']);
 export type AgentPanelMode = z.infer<typeof AgentPanelMode>;
+
+/** Clamp a requested mode to the problem's maximum. */
+export function clampAgentMode(requested: AgentPanelMode, max: AgentPanelMode): AgentPanelMode {
+  return max === 'chat' ? 'chat' : requested;
+}
 
 // ---------------------------------------------------------------- WebSocket: /ws/sessions/:id/agent
 
@@ -32,6 +42,8 @@ export const AgentClientMessage = z.discriminatedUnion('type', [
     decision: z.enum(['approved', 'rejected']),
   }),
   z.strictObject({ type: z.literal('stop') }),
+  /** Ask/Agent toggle. Applies from the next prompt; a running turn keeps its mode. */
+  z.strictObject({ type: z.literal('set_mode'), mode: AgentPanelMode }),
 ]);
 export type AgentClientMessage = z.infer<typeof AgentClientMessage>;
 
@@ -41,11 +53,16 @@ export const AgentServerMessage = z.discriminatedUnion('type', [
     type: z.literal('ready'),
     provider: LlmProviderKind,
     model: z.string(),
+    /** The session's current mode (Ask = chat, Agent = edit). */
     mode: AgentPanelMode,
+    /** The problem's `agent.mode`: the highest mode the candidate may pick. */
+    maxMode: AgentPanelMode,
     /** Same check as `GET /api/settings/status`: false → prompts are refused. */
     providerReady: z.boolean(),
     reason: z.string().optional(),
   }),
+  /** The mode changed (this tab or another one on the same session). */
+  z.strictObject({ type: z.literal('mode'), mode: AgentPanelMode, maxMode: AgentPanelMode }),
   z.strictObject({ type: z.literal('text'), delta: z.string() }),
   z.strictObject({
     type: z.literal('tool_call'),
