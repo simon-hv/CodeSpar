@@ -1,9 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-<<<<<<< HEAD
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-=======
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
->>>>>>> mock-coding/t_78a72723-generate-page-survive-reload-while-a-gen
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GeneratePage } from './GeneratePage';
 import { describeInputs, readStoredJob, storeJob } from './jobStore';
@@ -107,7 +103,6 @@ describe('reduceProgress', () => {
   });
 });
 
-<<<<<<< HEAD
 const PROFILE = {
   company: 'Acme Pay',
   website: 'https://www.acmepay.com',
@@ -120,7 +115,6 @@ const PROFILE = {
   sources: ['https://lite.duckduckgo.com/lite/?q=Acme', 'https://www.acmepay.com/about'],
 };
 
-=======
 const JOB_ID = '0123456789abcdef';
 
 /** Minimal EventSource double: tests push events through `FakeEventSource.last`. */
@@ -177,7 +171,7 @@ describe('GeneratePage reattach', () => {
     vi.unstubAllGlobals();
     localStorage.clear();
     window.history.replaceState(null, '', '/');
-    FakeEventSource.last = null;
+    FakeEventSource.last = null as FakeEventSource | null;
   });
 
   it('reattaches to the job stored by this browser and restores progress, inputs and cancel', async () => {
@@ -256,7 +250,6 @@ describe('describeInputs', () => {
   });
 });
 
->>>>>>> mock-coding/t_78a72723-generate-page-survive-reload-while-a-gen
 describe('GeneratePage', () => {
   it('defaults to the URL tab and switches to pasted text', () => {
     render(
@@ -275,30 +268,12 @@ describe('GeneratePage', () => {
 
   it('offers to paste the text when the offer site blocked the fetch', async () => {
     const message = 'www.glassdoor.fr blocked automated access — paste the offer text instead';
-    class FakeEventSource {
-      static CLOSED = 2;
-      readyState = 1;
-      onmessage: ((m: { data: string }) => void) | null = null;
-      onerror: (() => void) | null = null;
-      private listeners = new Map<string, () => void>();
-      constructor() {
-        setTimeout(() => {
-          this.onmessage?.({ data: JSON.stringify({ type: 'error', at, message }) });
-          this.listeners.get('end')?.();
-        }, 0);
-      }
-      addEventListener(name: string, fn: () => void) {
-        this.listeners.set(name, fn);
-      }
-      close() {}
-    }
-    vi.stubGlobal('EventSource', FakeEventSource);
-    window.history.replaceState(null, '', '/generate?job=0123456789abcdef');
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <GeneratePage />
-      </QueryClientProvider>,
-    );
+    FakeEventSource.last = null as FakeEventSource | null;
+    window.history.replaceState(null, '', `/generate?job=${JOB_ID}`);
+    renderPage(() => json({ job: runningJob }));
+    await waitFor(() => expect(FakeEventSource.last).not.toBeNull());
+    FakeEventSource.last?.emit({ type: 'error', at, message });
+    FakeEventSource.last?.end('error');
     expect((await screen.findByRole('status')).textContent).toContain(message);
     fireEvent.click(screen.getByRole('button', { name: 'Paste the offer text' }));
     expect(screen.getByLabelText('Job offer text')).toBeTruthy();
@@ -310,26 +285,11 @@ describe('GeneratePage', () => {
   });
 
   it('shows the company profile of a job', async () => {
-    class FakeEventSource {
-      static CLOSED = 2;
-      readyState = 1;
-      onmessage: ((m: { data: string }) => void) | null = null;
-      onerror: (() => void) | null = null;
-      constructor() {
-        setTimeout(() => {
-          this.onmessage?.({ data: JSON.stringify({ type: 'company', at, profile: PROFILE }) });
-        }, 0);
-      }
-      addEventListener() {}
-      close() {}
-    }
-    vi.stubGlobal('EventSource', FakeEventSource);
-    window.history.replaceState(null, '', '/generate?job=0123456789abcdef');
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <GeneratePage />
-      </QueryClientProvider>,
-    );
+    FakeEventSource.last = null as FakeEventSource | null;
+    window.history.replaceState(null, '', `/generate?job=${JOB_ID}`);
+    renderPage(() => json({ job: runningJob }));
+    await waitFor(() => expect(FakeEventSource.last).not.toBeNull());
+    FakeEventSource.last?.emit({ type: 'company', at, profile: PROFILE });
     const panel = await screen.findByTestId('company-profile');
     expect(panel.textContent).toContain('Invoices and payment links for SMBs.');
     expect(panel.textContent).toContain('payment link');

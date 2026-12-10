@@ -42,6 +42,8 @@ const ready = (over: Partial<Extract<AgentServerMessage, { type: 'ready' }>> = {
   provider: 'anthropic-api',
   model: 'claude-sonnet-5',
   mode: 'edit',
+  maxMode: 'edit',
+  autoAccept: { edits: false, commands: false },
   providerReady: true,
   busy: false,
   stream: 'stream-1',

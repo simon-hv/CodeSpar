@@ -1,11 +1,8 @@
 import {
   GenerateEvent,
   GenerateJobResponse,
-<<<<<<< HEAD
   type CompanyProfile,
-=======
   GenerateJobStatus,
->>>>>>> mock-coding/t_78a72723-generate-page-survive-reload-while-a-gen
   type Difficulty,
   type GenerateJobInputs,
   type GenerateJobSummary,
