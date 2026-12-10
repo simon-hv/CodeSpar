@@ -92,6 +92,8 @@ export const SessionEventBody = z.discriminatedUnion('type', [
   }),
   /** The candidate flipped the Ask/Agent toggle in the agent panel. */
   z.object({ type: z.literal('agent_mode_changed'), from: AgentPanelMode, to: AgentPanelMode }),
+  /** "New conversation" in the agent panel: later prompts no longer see the earlier ones. */
+  z.object({ type: z.literal('agent_conversation_reset') }),
   z.object({ type: z.literal('agent_response'), text }),
   z.object({
     type: z.literal('agent_tool_call'),

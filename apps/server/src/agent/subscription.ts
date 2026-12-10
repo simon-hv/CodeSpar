@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk';
 import { AGENT_MCP_SERVER } from '@mock-coding/shared';
@@ -139,6 +139,11 @@ async function readAgentSession(sessionDir: string): Promise<string | undefined>
   } catch {
     return undefined;
   }
+}
+
+/** "New conversation": forget the SDK transcript id so the next turn starts a fresh session. */
+export async function clearAgentSession(sessionDir: string): Promise<void> {
+  await rm(path.join(sessionDir, SESSION_FILE), { force: true });
 }
 
 async function saveAgentSession(sessionDir: string, sessionId: string): Promise<void> {

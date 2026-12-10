@@ -2,7 +2,7 @@ import type { LlmProviderKind, Settings } from '@mock-coding/shared';
 import { resolveModel } from '../settings.js';
 import { createApiKeyProvider } from './api-key.js';
 import { createOpenRouterAgentProvider } from './openrouter.js';
-import { createSubscriptionProvider } from './subscription.js';
+import { clearAgentSession, createSubscriptionProvider } from './subscription.js';
 import type { ToolHost } from './tools.js';
 
 export interface AgentTurnInput {
@@ -33,6 +33,17 @@ export interface ProviderContext {
   sessionDir: string;
   /** Empty host dir the CLI process runs in (never the workspace, so no stray CLAUDE.md). */
   agentCwd: string;
+}
+
+/**
+ * "New conversation" (SPEC §6): drops every provider's cross-turn context for the session.
+ * Only the subscription provider keeps one (the Agent SDK transcript id it resumes); the API
+ * providers build their message list per turn, so they hold nothing between prompts.
+ */
+export async function resetProviderContext(
+  ctx: Pick<ProviderContext, 'sessionDir'>,
+): Promise<void> {
+  await clearAgentSession(ctx.sessionDir);
 }
 
 /** `default` → undefined so the `claude` CLI picks its own default. */

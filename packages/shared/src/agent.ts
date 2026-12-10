@@ -61,6 +61,11 @@ export const AgentClientMessage = z.discriminatedUnion('type', [
   }),
   /** Undo an applied agent edit (only while the file still holds the agent's content). */
   z.strictObject({ type: z.literal('revert'), proposalId: z.string().min(1).max(200) }),
+  /**
+   * "New conversation": clears the model context (provider transcript) and every tab's chat.
+   * Refused while a turn is running; mode and auto-accept are kept.
+   */
+  z.strictObject({ type: z.literal('reset') }),
   /** App-level heartbeat (every ~20 s); the server answers `pong`. Keeps idle proxies open. */
   z.strictObject({ type: z.literal('ping') }),
 ]);
@@ -160,6 +165,11 @@ export const AgentServerMessage = z.discriminatedUnion('type', [
     message: z.string().optional(),
     ...seq,
   }),
+  /**
+   * The conversation was reset (this tab or another one): clear the chat. Sequenced, so a
+   * resuming socket that missed it replays it before any later turn.
+   */
+  z.strictObject({ type: z.literal('conversation_reset'), ...seq }),
   z.strictObject({
     type: z.literal('turn_end'),
     stopReason: z.string(),
