@@ -1,0 +1,23 @@
+{
+  "employees": [
+    { "id": "E001", "name": "Ana Lopez", "department": "Sales", "mileage_ytd_km": 4820 },
+    { "id": "E002", "name": "Ben Carter", "department": "Engineering", "mileage_ytd_km": 0 },
+    { "id": "E003", "name": "Chloe Martin", "department": "Customer Success", "mileage_ytd_km": 1200 }
+  ],
+  "expenses": [
+    { "id": "X101", "employee_id": "E001", "date": "2024-03-04", "category": "travel", "amount": "412.80", "currency": "EUR", "merchant": "SNCF", "receipt": true },
+    { "id": "X102", "employee_id": "E001", "date": "2024-03-04", "category": "meals", "amount": "38.50", "currency": "EUR", "merchant": "Brasserie du Port", "receipt": true },
+    { "id": "X103", "employee_id": "E001", "date": "2024-03-04", "category": "meals", "amount": "31.00", "currency": "EUR", "merchant": "Le Comptoir", "receipt": true },
+    { "id": "X104", "employee_id": "E001", "date": "2024-03-05", "category": "lodging", "amount": "189.00", "currency": "GBP", "merchant": "Premier Inn", "receipt": true },
+    { "id": "X105", "employee_id": "E001", "date": "2024-03-05", "category": "alcohol", "amount": "24.00", "currency": "GBP", "merchant": "The Crown", "receipt": true },
+    { "id": "X106", "employee_id": "E001", "date": "2024-03-06", "category": "mileage", "distance_km": 260, "vehicle": "car" },
+    { "id": "X201", "employee_id": "E002", "date": "2024-03-06", "category": "software", "amount": "10.25", "currency": "USD", "merchant": "Cloud IDE", "receipt": true },
+    { "id": "X202", "employee_id": "E002", "date": "2024-03-06", "category": "supplies", "amount": "18.90", "currency": "USD", "merchant": "Office Depot" },
+    { "id": "X203", "employee_id": "E002", "date": "2024-03-09", "category": "meals", "amount": "64.20", "currency": "USD", "merchant": "Joe's Diner" },
+    { "id": "X204", "employee_id": "E002", "date": "2024-03-07", "category": "travel", "amount": "abc", "currency": "USD", "merchant": "Lyft" },
+    { "id": "X301", "employee_id": "E003", "date": "2024-03-07", "category": "lodging", "amount": "21500", "currency": "JPY", "merchant": "Toyoko Inn", "receipt": true },
+    { "id": "X302", "employee_id": "E003", "date": "2024-03-07", "category": "meals", "amount": "4800", "currency": "JPY", "merchant": "Ichiran", "receipt": true },
+    { "id": "X303", "employee_id": "E003", "date": "2024-03-08", "category": "travel", "amount": "86.40", "currency": "CHF", "merchant": "SBB", "receipt": true },
+    { "id": "X304", "employee_id": "E003", "date": "2024-03-08", "category": "mileage", "distance_km": 42.5, "vehicle": "bicycle" }
+  ]
+}

@@ -1,0 +1,8 @@
+node_modules
+dist
+data
+.worktrees
+pnpm-lock.yaml
+problems
+# Hand-written docs: keep their formatting
+*.md

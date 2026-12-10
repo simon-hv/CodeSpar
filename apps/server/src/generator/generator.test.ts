@@ -1,0 +1,318 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { GenerateEvent, ProblemManifest } from '@mock-coding/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
+import type { ValidationReport } from '../problems/validate.js';
+import type { CompletionRequest } from '../llm/provider.js';
+import { calibrate } from './calibration.js';
+import { designIssues, ProblemDesign } from './design.js';
+import { extractJson, parseFileBlocks, safeRelPath } from './fileBlocks.js';
+import { htmlToText, offerTextFromHtml } from './offer.js';
+import { buildSolutionPatch, generateProblem, type GenerateEventInput } from './pipeline.js';
+import { CANARY, DESIGN, FakeProvider, OFFER_TEXT } from './testFixtures.js';
+
+const execFileAsync = promisify(execFile);
+
+describe('file blocks', () => {
+  it('parses files, deletes and unwraps markdown fences', () => {
+    const { files, deletes, rejected } = parseFileBlocks(
+      '<<<FILE src/a.ts>>>\nexport const a = 1;\n<<<END FILE>>>\n' +
+        '<<<FILE src/b.ts>>>\n```ts\nexport const b = 2;\n```\n<<<END FILE>>>\n' +
+        '<<<DELETE src/c.ts>>>\n<<<FILE /etc/passwd>>>\nx\n<<<END FILE>>>',
+    );
+    expect(files.get('src/a.ts')).toBe('export const a = 1;\n');
+    expect(files.get('src/b.ts')).toBe('export const b = 2;\n');
+    expect([...deletes]).toEqual(['src/c.ts']);
+    expect(rejected).toEqual(['/etc/passwd']);
+  });
+
+  it('rejects unsafe paths', () => {
+    for (const p of [
+      '../x',
+      'a/../../x',
+      '/abs',
+      'C:/win',
+      'a/.git/config',
+      'node_modules/x',
+      '',
+    ]) {
+      expect(() => safeRelPath(p), p).toThrow();
+    }
+    expect(safeRelPath('./src//a.ts')).toBe('src/a.ts');
+  });
+
+  it('extracts a JSON object from a chatty reply', () => {
+    expect(extractJson('Sure!\n```json\n{"a": 1}\n```\nbye')).toEqual({ a: 1 });
+    expect(extractJson('prefix {"b": [1, 2]} suffix')).toEqual({ b: [1, 2] });
+    expect(() => extractJson('no json')).toThrow();
+  });
+});
+
+describe('offer extraction', () => {
+  it('prefers schema.org JobPosting JSON-LD', () => {
+    const html = `<html><head><title>Jobs</title><script type="application/ld+json">${JSON.stringify(
+      {
+        '@context': 'https://schema.org',
+        '@type': 'JobPosting',
+        title: 'Senior Engineer',
+        hiringOrganization: { name: 'Acme' },
+        description: '&lt;p&gt;Build &amp;amp; ship&lt;/p&gt;<ul><li>Node</li></ul>',
+      },
+    )}</script></head><body>menu menu</body></html>`;
+    const text = offerTextFromHtml(html);
+    expect(text).toContain('Job title: Senior Engineer');
+    expect(text).toContain('Company: Acme');
+    expect(text).toContain('Build & ship');
+    expect(text).toContain('- Node');
+    expect(text).not.toContain('menu');
+  });
+
+  it('falls back to the page text without scripts/styles', () => {
+    const text = htmlToText(
+      '<p>Hello&nbsp;<b>world</b></p><script>alert(1)</script><style>p{}</style>',
+    );
+    expect(text).toBe('Hello world');
+  });
+});
+
+describe('design calibration', () => {
+  const design = ProblemDesign.parse(DESIGN);
+
+  it('accepts 2 bugs of different kinds with a visible one and a feature', () => {
+    expect(designIssues(design)).toEqual([]);
+  });
+
+  it('rejects same-kind bugs, too many bugs, no visible bug', () => {
+    const same = { ...design, bugs: design.bugs.map((b) => ({ ...b, kind: 'logic' as const })) };
+    expect(designIssues(same).join()).toMatch(/different kind/);
+    const five = {
+      ...design,
+      bugs: Array.from({ length: 5 }, (_, i) => ({ ...design.bugs[0]!, id: `b${i}` })),
+    };
+    expect(designIssues(five).join()).toMatch(/2–4 bugs/);
+    const hiddenOnly = {
+      ...design,
+      bugs: design.bugs.map((b) => ({ ...b, caught_by_visible_test: false })),
+    };
+    expect(designIssues(hiddenOnly).join()).toMatch(/visible test/);
+  });
+
+  it('counts files and non-blank code lines', () => {
+    const ws = new Map([
+      ['src/a.ts', 'a\n\nb\n'],
+      ['README.md', 'x\ny\n'],
+      ['.gitignore', 'node_modules\n'],
+    ]);
+    const c = calibrate(ws, ['.ts'], design);
+    expect(c).toMatchObject({
+      files: 2,
+      loc: 2,
+      filesInRange: false,
+      locInRange: false,
+      bugsOk: true,
+      featureOk: true,
+    });
+  });
+});
+
+describe('solution patch', () => {
+  it('is a git-apply-able diff from the starting workspace to the reference', async () => {
+    const start = new Map([
+      ['src/a.ts', 'export const a = 1;\n'],
+      ['src/gone.ts', 'x\n'],
+    ]);
+    const solved = new Map([
+      ['src/a.ts', 'export const a = 2;\n'],
+      ['src/new.ts', 'export const n = 1;\n'],
+    ]);
+    const patch = await buildSolutionPatch(start, solved);
+    const dir = await mkdtemp(path.join(tmpdir(), 'gen-patch-test-'));
+    try {
+      for (const [rel, c] of start) {
+        await execFileAsync('mkdir', ['-p', path.dirname(path.join(dir, rel))]);
+        await writeFile(path.join(dir, rel), c);
+      }
+      await writeFile(path.join(dir, 'fix.patch'), patch);
+      await execFileAsync('git', ['apply', 'fix.patch'], {
+        cwd: dir,
+        env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(dir) },
+      });
+      expect(await readFile(path.join(dir, 'src/a.ts'), 'utf8')).toBe('export const a = 2;\n');
+      expect(await readFile(path.join(dir, 'src/new.ts'), 'utf8')).toBe('export const n = 1;\n');
+      expect((await readdir(path.join(dir, 'src'))).sort()).toEqual(['a.ts', 'new.ts']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('generateProblem (fake provider, fake validator)', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(tmpdir(), 'gen-pipeline-test-'));
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const report = (valid: boolean): ValidationReport => ({
+    problemDir: '',
+    valid,
+    steps: [
+      { name: 'package', ok: true, detail: 'ok' },
+      {
+        name: 'pristine visible tests fail',
+        ok: valid,
+        detail: valid ? 'exit 1, 1 failed' : 'all pass',
+        output: `test output mentioning ${CANARY.hiddenTest}`,
+      },
+    ],
+  });
+
+  it('validates, repairs once, saves the package and only emits spoiler-free events', async () => {
+    const provider = new FakeProvider();
+    const events: GenerateEventInput[] = [];
+    let validations = 0;
+    const validatedDirs: string[] = [];
+    const result = await generateProblem({
+      offer: { text: OFFER_TEXT },
+      provider,
+      root,
+      reservedIds: new Set(['invoice-reminders-ts']), // collides with a "seed"
+      emit: (e) => events.push(e),
+      validate: async (dir) => {
+        validatedDirs.push(dir);
+        return report(++validations >= 2);
+      },
+    });
+
+    expect(result).toMatchObject({
+      valid: true,
+      rounds: 2,
+      problemId: 'invoice-reminders-ts-2',
+      language: 'typescript',
+    });
+    expect(provider.calls).toEqual([
+      'analyze',
+      'design',
+      'reference',
+      'hidden',
+      'workspace',
+      'docs',
+      'repair',
+    ]);
+
+    // Every event is a valid strict GenerateEvent and carries no hidden data.
+    for (const e of events) GenerateEvent.parse({ ...e, at: new Date().toISOString() });
+    const serialized = JSON.stringify(events);
+    for (const canary of Object.values(CANARY)) expect(serialized).not.toContain(canary);
+    expect(serialized).not.toContain('second-bug');
+    expect(
+      events.filter((e) => e.type === 'validation').map((e) => e.type === 'validation' && e.valid),
+    ).toEqual([false, true]);
+
+    // Staging under data/generator, final copy under data/problems/<id>.
+    expect(validatedDirs[0]).toContain(path.join(root, 'data', 'generator'));
+    const dir = path.join(root, 'data', 'problems', 'invoice-reminders-ts-2');
+    const manifest = ProblemManifest.parse(
+      parseYaml(await readFile(path.join(dir, 'problem.yaml'), 'utf8')),
+    );
+    expect(manifest.id).toBe('invoice-reminders-ts-2');
+    expect(manifest.bugs.map((b) => b.kind)).toEqual(['logic', 'async']);
+    expect(manifest.runtime).toMatchObject({ dockerfile: 'Dockerfile', network: 'none' });
+    expect(await readFile(path.join(dir, 'Dockerfile'), 'utf8')).toContain(
+      'FROM node:24-bookworm-slim',
+    );
+
+    // Template owns package.json; ../escape.ts was dropped; bug planted; feature file removed.
+    const ws = path.join(dir, 'workspace');
+    expect(JSON.parse(await readFile(path.join(ws, 'package.json'), 'utf8')).name).toBe(
+      'invoice-reminders-ts',
+    );
+    expect(await readFile(path.join(ws, 'src/money.ts'), 'utf8')).toContain('a + b + 1');
+    expect((await readdir(path.join(ws, 'src'))).sort()).toEqual(['main.ts', 'money.ts']);
+    await expect(readFile(path.join(root, 'data', 'escape.ts'))).rejects.toThrow();
+    // Repair applied to the reference (= solution).
+    const patch = await readFile(path.join(dir, 'hidden', 'solution.patch'), 'utf8');
+    expect(patch).toContain(CANARY.fix);
+    expect(patch).toContain('src/reminders.ts');
+    expect(await readFile(path.join(ws, 'src/main.ts'), 'utf8')).toContain('repaired');
+    // Hidden content stays under hidden/, never in the workspace.
+    expect(
+      await readFile(path.join(dir, 'hidden', 'tests', 'hidden-money.test.ts'), 'utf8'),
+    ).toContain(CANARY.hiddenTest);
+    expect(await readFile(path.join(dir, 'hidden', 'notes.md'), 'utf8')).toContain(CANARY.notes);
+    const brief = await readFile(path.join(dir, 'brief.md'), 'utf8');
+    for (const canary of Object.values(CANARY)) expect(brief).not.toContain(canary);
+  });
+
+  it('regenerates a brief that leaks hidden data instead of saving it', async () => {
+    class LeakyFirstDocs extends FakeProvider {
+      docsCalls = 0;
+      override async complete(req: CompletionRequest): Promise<string> {
+        if (req.prompt.startsWith('Write the candidate brief')) {
+          this.docsCalls += 1;
+          if (this.docsCalls === 1)
+            return `<<<FILE brief.md>>>
+# Invoice reminders
+Bug ${CANARY.bugId} breaks addCents.
+<<<END FILE>>>
+<<<FILE notes.md>>>
+interviewer notes
+<<<END FILE>>>`;
+          return '<<<FILE brief.md>>>\n# Invoice reminders\nSome customers report wrong totals.\n<<<END FILE>>>\n<<<FILE notes.md>>>\ninterviewer notes\n<<<END FILE>>>';
+        }
+        return super.complete(req);
+      }
+    }
+
+    const provider = new LeakyFirstDocs();
+    const result = await generateProblem({
+      offer: { text: OFFER_TEXT },
+      provider,
+      root,
+      emit: () => undefined,
+      validate: async () => report(true),
+    });
+
+    expect(result).toMatchObject({ valid: true, problemId: 'invoice-reminders-ts' });
+    expect(provider.docsCalls).toBe(2);
+    const brief = await readFile(
+      path.join(root, 'data', 'problems', 'invoice-reminders-ts', 'brief.md'),
+      'utf8',
+    );
+    expect(brief).not.toContain(CANARY.bugId);
+    expect(brief).toContain('wrong totals');
+  });
+
+  it('gives up after maxRounds without saving', async () => {
+    const events: GenerateEventInput[] = [];
+    const result = await generateProblem({
+      offer: { text: OFFER_TEXT },
+      provider: new FakeProvider(),
+      root,
+      maxRounds: 2,
+      emit: (e) => events.push(e),
+      validate: async () => report(false),
+    });
+    expect(result).toMatchObject({ valid: false, rounds: 2 });
+    expect(result.problemId).toBeUndefined();
+    await expect(readdir(path.join(root, 'data', 'problems'))).rejects.toThrow();
+  });
+
+  it('fails with a public message when the offer is too short', async () => {
+    await expect(
+      generateProblem({
+        offer: { text: 'too short' },
+        provider: new FakeProvider(),
+        root,
+        emit: () => undefined,
+        validate: async () => report(true),
+      }),
+    ).rejects.toThrow(/could not extract enough text/);
+  });
+});
