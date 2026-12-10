@@ -137,7 +137,8 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
     (`GET https://openrouter.ai/api/v1/models`, fetched server-side, cached 30 min).
 - Settings: `data/settings.json` (600) = `{ provider, model?, anthropicApiKey?,
   openrouterApiKey? }`, edited on the `/settings` page (gear at the bottom of the activity
-  bar; an in-session dialog shows the same form). Keys are **write-only**: the API returns
+  bar; an in-session dialog — opened from the top bar or the agent panel — loads and shows the
+  same form, with the error and a Retry if the load fails). Keys are **write-only**: the API returns
   `hasAnthropicApiKey` / `hasOpenrouterApiKey` booleans, never the value or a mask; error
   messages are scrubbed of keys. One model for everything (agent, coach, debrief, generator);
   `default` = the provider default (`claude` CLI default / `claude-sonnet-5` /

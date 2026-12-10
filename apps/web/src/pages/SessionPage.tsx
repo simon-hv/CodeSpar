@@ -1,6 +1,5 @@
 import {
   OVERTIME_MINUTES,
-  type SettingsView,
   type RunCommandName,
   type SessionEndReason,
   type SessionInfo,
@@ -245,19 +244,9 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
 
   // ---------------------------------------------------------------- bottom panel
   const [bottomTab, setBottomTab] = useState<BottomTab>('Terminal');
+  // The dialog loads the settings itself: every opener only toggles it.
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settings, setSettings] = useState<SettingsView | null>(null);
-  const [settingsError, setSettingsError] = useState<string | null>(null);
-  const openSettings = useCallback(async () => {
-    setSettingsError(null);
-    try {
-      setSettings(await api.settings());
-    } catch (err) {
-      setSettingsError(errorText(err));
-      setSettings(null);
-    }
-    setSettingsOpen(true);
-  }, []);
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
   const showBottomTab = useCallback(
     (tab: BottomTab) => {
       setBottomTab(tab);
@@ -506,19 +495,12 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
                 ? { path: tab.path, content: tab.content }
                 : null;
             })()}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={openSettings}
           />
         </Panel>
       </Group>
 
-      {settingsOpen && (
-        <SettingsDialog
-          settings={settings}
-          error={settingsError}
-          onSaved={(view) => setSettings(view)}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
+      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
 
       {confirmEnd && live && (
         <Dialog
