@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
+  CompanyProfile,
   ProblemManifest,
   type Difficulty,
   type GenerateEvent,
@@ -18,8 +19,9 @@ import type { LlmProvider } from '../llm/provider.js';
 import { docker } from '../problems/docker.js';
 import { REPO_ROOT } from '../problems/loader.js';
 import { validateProblem, type ValidationReport } from '../problems/validate.js';
+import { briefLeaks, briefStructureIssues } from './brief.js';
 import { calibrate, calibrationAdvice } from './calibration.js';
-import { designIssues, OfferAnalysis, ProblemDesign } from './design.js';
+import { CompanyResearch, designIssues, OfferAnalysis, ProblemDesign } from './design.js';
 import {
   extractJson,
   formatFileBlocks,
@@ -29,6 +31,7 @@ import {
 } from './fileBlocks.js';
 import { loadOffer } from './offer.js';
 import * as prompts from './prompts.js';
+import { companyProfile, gatherCompanySources, type ResearchOptions } from './research.js';
 import { TEMPLATES, templatePaths, type LanguageTemplate } from './templates.js';
 
 const execFileAsync = promisify(execFile);
@@ -55,6 +58,8 @@ export interface GenerateOptions {
   maxRounds?: number;
   validate?: (problemDir: string, log: (line: string) => void) => Promise<ValidationReport>;
   signal?: AbortSignal;
+  /** Company research options (fetcher, bounds); `false` skips the step (offer only). */
+  research?: Omit<ResearchOptions, 'signal'> | false;
 }
 
 export interface GenerateResult {
@@ -83,6 +88,9 @@ export interface PackageState {
   brief: string;
   notes: string;
 }
+
+/** Docs step attempts (brief structure + leak checks, see brief.ts). */
+const BRIEF_ATTEMPTS = 3;
 
 const GIVEAWAY = /\b(BUG|FIXME|planted|intentional(ly)?|deliberate(ly)?)\b|\bbug\b/;
 
@@ -165,6 +173,76 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
     }
   };
 
+  /**
+   * Company research (research.ts): public pages → model summary → public profile. Emits its
+   * own step events: a failure is reported as "done · … using the offer only", never as a
+   * failed step, because the pipeline goes on without it.
+   */
+  const researchCompany = async (
+    analysis: OfferAnalysis,
+  ): Promise<{ profile: CompanyProfile; domain?: { name: string; why: string } } | null> => {
+    if (opts.research === false) return null;
+    const name = analysis.company.trim().slice(0, 80);
+    const skip = (why: string) => {
+      opts.emit({
+        type: 'step',
+        step: 'research',
+        status: 'done',
+        message: `${why}, using the offer only`,
+      });
+      return null;
+    };
+    if (!name || /^unknown$/i.test(name)) {
+      opts.emit({ type: 'step', step: 'research', status: 'started' });
+      return skip('company name unknown');
+    }
+    opts.emit({
+      type: 'step',
+      step: 'research',
+      status: 'started',
+      message: `Researching ${name}…`,
+    });
+    try {
+      const sources = await gatherCompanySources(
+        { analysis, offerText: offer, offerUrl: opts.offer.url },
+        { ...opts.research, signal: opts.signal },
+      );
+      for (const e of sources.errors) log(`research: ${e}`);
+      await writeFile(path.join(runDir, 'research.json'), JSON.stringify(sources, null, 2));
+      if (sources.pages.length === 0) return skip('no public pages found');
+      const research = await askJson(
+        'research',
+        prompts.researchPrompt(analysis, sources.pages),
+        (v) => CompanyResearch.parse(v),
+      );
+      const profile = CompanyProfile.parse(companyProfile(name, research, sources));
+      opts.emit({ type: 'company', profile });
+      const site = sources.pages.filter((p) => p.kind === 'site').length;
+      const searched = sources.pages.some((p) => p.kind === 'search');
+      opts.emit({
+        type: 'step',
+        step: 'research',
+        status: 'done',
+        message: [
+          `${site} page${site === 1 ? '' : 's'} read`,
+          sources.website && new URL(sources.website).hostname,
+          searched && 'web search',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      });
+      const domain =
+        research.chosen_domain?.name && research.chosen_domain.why
+          ? research.chosen_domain
+          : undefined;
+      return { profile, ...(domain ? { domain } : {}) };
+    } catch (err) {
+      opts.signal?.throwIfAborted();
+      log(`research failed: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+      return skip('research failed');
+    }
+  };
+
   // 1. Offer.
   const offer = await step(
     'offer',
@@ -200,6 +278,17 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
   };
   opts.emit({ type: 'offer', offer: offerSummary });
 
+  // 2b. Company research (website, search, careers/engineering pages) → public profile.
+  // Never fatal: any failure falls back to the offer only.
+  const company = await researchCompany(analysis);
+  if (company?.domain) {
+    analysis.chosen_domain = company.domain;
+    opts.emit({
+      type: 'offer',
+      offer: { ...offerSummary, domain: company.domain.name.slice(0, 120) },
+    });
+  }
+
   // 3. Design (hidden): bugs, feature, file plan. Hard calibration gate, one retry.
   const design = await step(
     'design',
@@ -208,7 +297,7 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
       for (let attempt = 0; attempt < 2; attempt++) {
         const d = await askJson(
           'design',
-          prompts.designPrompt(offer, analysis, template, prefs, feedback),
+          prompts.designPrompt(offer, analysis, template, prefs, feedback, company?.profile),
           (v) => ProblemDesign.parse(v),
         );
         const issues = designIssues(d);
@@ -299,46 +388,53 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
     notes: '',
   };
 
-  /**
-   * The brief is served to the candidate, so it must not carry hidden data: bug ids, hint
-   * ladder entries or giveaway wording. A leak is regenerated instead of shipped.
-   */
-  function briefLeaks(d: ProblemDesign, brief: string): string[] {
-    const flat = brief.replace(/\s+/g, ' ').trim();
-    const leaks: string[] = [];
-    for (const b of d.bugs) {
-      if (flat.includes(b.id)) leaks.push(`bug id ${b.id}`);
-      for (const hint of b.hints) {
-        const h = hint.replace(/\s+/g, ' ').trim();
-        if (h && flat.includes(h)) leaks.push('a hint ladder entry');
-      }
-      if (/\bplanted\b|\bdeliberate(ly)?\b|\bintentional(ly)?\b/i.test(flat))
-        leaks.push('a giveaway word');
-    }
-    return leaks;
-  }
-
+  // The brief is served to the candidate: it must follow the brief skeleton (numbered tasks
+  // with "Done when", see brief.ts) and carry no hidden data. A bad brief is regenerated with
+  // the reasons as feedback, never shipped.
   await step('docs', async () => {
     const tree = [...workspaceFiles(state).keys()].sort().join('\n');
+    const testCommand = state.template.commands(design.package_name).test;
     let feedback: string | undefined;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let leaked = false;
+    for (let attempt = 0; attempt < BRIEF_ATTEMPTS; attempt++) {
       const { files } = parseFileBlocks(
         await ask('docs', prompts.docsPrompt(design, template, tree, prefs, feedback), 32_000),
       );
       const brief = files.get('brief.md');
       const notes = files.get('notes.md');
-      if (!brief || !notes)
-        throw new GeneratorError('the model did not return brief.md and notes.md');
-      const leaks = briefLeaks(design, brief);
-      if (leaks.length === 0) {
+      if (!brief || !notes) {
+        feedback = 'you must return both brief.md and notes.md';
+        log('docs: missing brief.md or notes.md');
+        continue;
+      }
+      const leaks = briefLeaks(brief, design, state.hidden.keys());
+      const structure = briefStructureIssues(brief, {
+        minTasks: design.bugs.length + 1,
+        testCommand,
+      });
+      if (leaks.length === 0 && structure.length === 0) {
         state.brief = brief;
         state.notes = notes;
         return;
       }
-      feedback = `your brief.md reveals hidden information (${leaks.join('; ')}). Rewrite it so it only describes symptoms and the feature: never bug ids, hint ladders, file-level causes or grading internals.`;
-      log(`docs: brief leaked hidden info: ${leaks.join('; ')}`);
+      leaked = leaks.length > 0;
+      feedback = [
+        ...(leaks.length
+          ? [
+              `brief.md reveals hidden information (${leaks.join('; ')}): describe symptoms and the feature only, never bug ids, hint wording, causes, files at fault, hidden tests or "planted" problems`,
+            ]
+          : []),
+        ...(structure.length
+          ? [`brief.md does not follow the required skeleton: ${structure.join('; ')}`]
+          : []),
+      ].join('. ');
+      log(`docs: brief rejected (attempt ${attempt + 1}): ${[...leaks, ...structure].join('; ')}`);
     }
-    throw new GeneratorError('the brief still reveals hidden information after 2 attempts');
+    throw new GeneratorError(
+      leaked
+        ? `the brief still revealed hidden information after ${BRIEF_ATTEMPTS} attempts`
+        : `the brief did not follow the required structure after ${BRIEF_ATTEMPTS} attempts`,
+    );
   });
 
   // 8–9. Assemble, validate in Docker, repair (max N rounds).

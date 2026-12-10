@@ -27,19 +27,6 @@ export const PROVIDERS: ProviderInfo[] = [
   },
 ];
 
-/** Suggestions for the free-text model field (`default` = provider default). */
-export const MODEL_PRESETS: Record<Exclude<LlmProviderKind, 'openrouter'>, string[]> = {
-  // Aliases understood by the `claude` CLI.
-  'claude-subscription': ['default', 'sonnet', 'opus', 'haiku'],
-  'anthropic-api': [
-    'default',
-    'claude-sonnet-5',
-    'claude-opus-4-5',
-    'claude-sonnet-4-5',
-    'claude-haiku-4-5',
-  ],
-};
-
 /** `claude-subscription · sonnet` */
 export function providerLabel(status: Pick<SettingsStatus, 'provider' | 'model'>): string {
   return `${status.provider} · ${status.model}`;
@@ -47,6 +34,8 @@ export function providerLabel(status: Pick<SettingsStatus, 'provider' | 'model'>
 
 export const STATUS_KEY = ['settings-status'] as const;
 export const SETTINGS_KEY = ['settings'] as const;
+/** `[...PROVIDER_MODELS_KEY, provider]`: Anthropic model lists (a new key may see others). */
+export const PROVIDER_MODELS_KEY = ['provider-models'] as const;
 
 /** Active provider + readiness (shared by the status bar, Generate and the agent panel). */
 export function useProviderStatus() {
@@ -59,5 +48,6 @@ export function useInvalidateSettings() {
   return useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: STATUS_KEY });
     void queryClient.invalidateQueries({ queryKey: SETTINGS_KEY });
+    void queryClient.invalidateQueries({ queryKey: PROVIDER_MODELS_KEY });
   }, [queryClient]);
 }

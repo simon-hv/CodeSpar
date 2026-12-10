@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type { MouseEvent, ReactNode } from 'react';
+import { useGenerateJobs } from '../generate/jobStore';
 import { api } from '../lib/api';
 import { navigate } from '../lib/router';
 import { ProviderStatusItem } from './ProviderStatus';
@@ -133,6 +134,7 @@ export interface AppShellProps {
 export function AppShell({ section, crumb, actions, status, children }: AppShellProps) {
   const sessions = useQuery({ queryKey: ['sessions'], queryFn: api.sessions });
   const running = sessions.data?.sessions.filter((s) => s.status === 'running') ?? [];
+  const generating = useGenerateJobs().data?.jobs.find((j) => j.status === 'running');
 
   return (
     <div className="flex h-full flex-col bg-ide-bg text-ide-text">
@@ -164,6 +166,15 @@ export function AppShell({ section, crumb, actions, status, children }: AppShell
         {running.length > 0 && running[0] && (
           <Link to={`/session/${running[0].id}`} className="text-white hover:underline">
             {running.length} session{running.length > 1 ? 's' : ''} running
+          </Link>
+        )}
+        {generating && section !== 'generate' && (
+          <Link
+            to={`/generate?job=${generating.id}`}
+            className="text-white hover:underline"
+            title={generating.title}
+          >
+            Generating a problem…
           </Link>
         )}
         <span className="flex-1" />

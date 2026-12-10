@@ -1,6 +1,8 @@
 import {
+  type AnthropicProviderKind,
   CoachHistoryResponse,
   OpenRouterModelsResponse,
+  ProviderModelsResponse,
   SettingsStatus,
   type SettingsTestRequest,
   SettingsTestResult,
@@ -16,6 +18,7 @@ import {
   PublicDebriefReport,
   ReportQuery,
   RunStreamMessage,
+  SearchResponse,
   SessionListResponse,
   SessionResponse,
   type ClientEventBody,
@@ -96,6 +99,12 @@ export const api = {
   /** Active provider + model and whether it can run (no secrets). */
   settingsStatus: (refresh = false) =>
     request(SettingsStatus, `/api/settings/status${refresh ? '?refresh=1' : ''}`),
+  /** Anthropic models (CLI / API list, or a static fallback with the reason). */
+  providerModels: (provider: AnthropicProviderKind, refresh = false) =>
+    request(
+      ProviderModelsResponse,
+      `/api/settings/models?provider=${enc(provider)}${refresh ? '&refresh=1' : ''}`,
+    ),
   /** OpenRouter models that support tool calling (fetched + cached by the server). */
   openrouterModels: (refresh = false) =>
     request(
@@ -110,6 +119,18 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ path, content }),
     }),
+  /** Project-wide search (Search view); the server logs the settled query for the coach. */
+  search: (
+    id: string,
+    q: { query: string; regex: boolean; caseSensitive: boolean; wholeWord: boolean },
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams({ q: q.query });
+    if (q.regex) params.set('regex', '1');
+    if (q.caseSensitive) params.set('caseSensitive', '1');
+    if (q.wholeWord) params.set('wholeWord', '1');
+    return request(SearchResponse, `/api/sessions/${enc(id)}/search?${params}`, { signal });
+  },
   /** Fire-and-forget UI event (file opened, brief opened) for the coach's event log. */
   logEvent: (id: string, event: ClientEventBody) => {
     void fetch(`/api/sessions/${enc(id)}/events`, {

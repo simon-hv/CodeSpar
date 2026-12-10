@@ -1,7 +1,11 @@
 import {
   GenerateEvent,
   GenerateJobResponse,
+  type CompanyProfile,
+  GenerateJobStatus,
   type Difficulty,
+  type GenerateJobInputs,
+  type GenerateJobSummary,
   type GenerateRequest,
   type GeneratorLanguage,
 } from '@mock-coding/shared';
@@ -10,6 +14,13 @@ import { AppShell, Link } from '../components/AppShell';
 import { ui } from '../components/buttonStyles';
 import { ProviderStatusPanel } from '../components/ProviderStatus';
 import { useProviderStatus } from '../lib/providers';
+import {
+  describeInputs,
+  fetchGenerateJobs,
+  forgetStoredJob,
+  readStoredJob,
+  storeJob,
+} from './jobStore';
 import { clearOfferDraft, readOfferDraft } from './offerDraft';
 import {
   currentStage,
@@ -33,6 +44,9 @@ function jobFromUrl(): string | null {
   return id && /^[a-f0-9]{16}$/.test(id) ? id : null;
 }
 
+/** No event or ping for this long = dead stream (server pings every 15 s). */
+const STALE_MS = 40_000;
+
 const fieldLabel = 'text-white';
 const select = `${ui.field} w-full px-1.5`;
 
@@ -49,9 +63,20 @@ export function GeneratePage() {
   const [language, setLanguage] = useState<'' | GeneratorLanguage>('');
   const [difficulty, setDifficulty] = useState<'' | Difficulty>('');
   const [duration, setDuration] = useState('');
-  // `/generate?job=<id>` resumes a job after a reload.
-  const [jobId, setJobId] = useState<string | null>(jobFromUrl);
-  const [running, setRunning] = useState(() => jobFromUrl() !== null);
+  // Which job to follow: `/generate?job=<id>`, else the job this browser started (unless its
+  // result was already shown, or the home page handed over a new offer to fill in).
+  const [initial] = useState(() => {
+    const fromUrl = jobFromUrl();
+    if (fromUrl) return { id: fromUrl, fromStorage: false };
+    const stored = draft ? null : readStoredJob();
+    return stored && !stored.seen ? { id: stored.id, fromStorage: true } : null;
+  });
+  const [jobId, setJobId] = useState<string | null>(initial?.id ?? null);
+  const fromStorage = useRef(initial?.fromStorage ?? false);
+  const [job, setJob] = useState<GenerateJobSummary | null>(null);
+  const [running, setRunning] = useState(initial !== null);
+  /** The server no longer knows the job (restarted: jobs live in memory). */
+  const [gone, setGone] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [progress, dispatch] = useReducer(reducer, emptyProgress);
   // Generation runs on the configured provider: block it up front when that can't work.
@@ -61,24 +86,127 @@ export function GeneratePage() {
   // The draft was consumed by the initial state; drop it so a reload starts clean.
   useEffect(() => clearOfferDraft(), []);
 
-  // Follow the job's event stream (replay + live) while a job is selected.
+  const follow = (id: string) => {
+    window.history.replaceState(null, '', `/generate?job=${id}`);
+    setJobId(id);
+    setRunning(true);
+  };
+
+  // Nothing to follow: still pick up a generation running on the server (other tab, lost
+  // localStorage…), unless the user came with an offer to submit.
+  useEffect(() => {
+    if (initial || draft) return;
+    let stopped = false;
+    void fetchGenerateJobs()
+      .then(({ jobs }) => {
+        const live = jobs.find((j) => j.status === 'running');
+        if (live && !stopped) follow(live.id);
+      })
+      .catch(() => undefined);
+    return () => {
+      stopped = true;
+    };
+  }, [initial, draft]);
+
+  // Follow the job: load its header, then its event stream (replay + live). EventSource
+  // resumes by itself after a blip (`Last-Event-ID`: no duplicates); when it gives up we
+  // re-check the job: 404 = gone, network error = retry, else reconnect with a full replay.
   useEffect(() => {
     if (!jobId) return;
-    const es = new EventSource(`/api/generate/jobs/${jobId}/events`);
-    es.onmessage = (msg) => {
-      const parsed = GenerateEvent.safeParse(JSON.parse(msg.data as string));
-      if (parsed.success) dispatch({ type: 'event', event: parsed.data });
+    let stopped = false;
+    let es: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let watchdog: ReturnType<typeof setInterval> | undefined;
+    const load = async () => {
+      const res = await fetch(`/api/generate/jobs/${jobId}`).catch(() => null);
+      if (stopped) return;
+      if (res?.status === 404) {
+        forgetStoredJob(jobId);
+        setRunning(false);
+        if (fromStorage.current) {
+          // A stale id from a previous visit: just show the form.
+          window.history.replaceState(null, '', '/generate');
+          setJobId(null);
+        } else {
+          setGone(true);
+        }
+        return;
+      }
+      if (!res?.ok) {
+        retry = setTimeout(() => void load(), 3000);
+        return;
+      }
+      const loaded = GenerateJobResponse.parse(await res.json()).job;
+      if (stopped) return;
+      fromStorage.current = false;
+      if (jobFromUrl() !== loaded.id) {
+        window.history.replaceState(null, '', `/generate?job=${loaded.id}`);
+      }
+      setJob(loaded);
+      setRunning(loaded.status === 'running');
+      if (readStoredJob()?.id !== loaded.id) storeJob({ id: loaded.id, seen: false });
+      connect();
     };
-    es.addEventListener('end', () => {
-      es.close();
-      setRunning(false);
-    });
-    es.onerror = () => {
-      // EventSource reconnects by itself; CLOSED means the job is gone (e.g. server restart).
-      if (es.readyState === EventSource.CLOSED) setRunning(false);
+    const connect = () => {
+      dispatch({ type: 'reset' });
+      const source = new EventSource(`/api/generate/jobs/${jobId}/events`);
+      es = source;
+      let lastSeen = Date.now();
+      const alive = () => (lastSeen = Date.now());
+      // The server pings every 15 s. Silence = a dead connection a proxy kept open (the dev
+      // proxy does that when the server restarts): drop it and re-check the job.
+      clearInterval(watchdog);
+      watchdog = setInterval(() => {
+        if (source.readyState === EventSource.CLOSED || Date.now() - lastSeen < STALE_MS) return;
+        clearInterval(watchdog);
+        source.close();
+        es = null;
+        void load();
+      }, 5000);
+      source.onopen = alive;
+      source.addEventListener('ping', alive);
+      source.onmessage = (msg) => {
+        alive();
+        const parsed = GenerateEvent.safeParse(JSON.parse(msg.data as string));
+        if (parsed.success) dispatch({ type: 'event', event: parsed.data });
+      };
+      source.addEventListener('end', (msg) => {
+        clearInterval(watchdog);
+        source.close();
+        setRunning(false);
+        const status = GenerateJobStatus.safeParse(
+          (JSON.parse((msg as MessageEvent<string>).data) as { status?: unknown }).status,
+        );
+        if (status.success) setJob((j) => (j ? { ...j, status: status.data } : j));
+      });
+      source.onerror = () => {
+        if (source.readyState !== EventSource.CLOSED || stopped) return;
+        es = null;
+        retry = setTimeout(() => void load(), 3000);
+      };
     };
-    return () => es.close();
+    void load();
+    return () => {
+      stopped = true;
+      es?.close();
+      clearTimeout(retry);
+      clearInterval(watchdog);
+    };
   }, [jobId]);
+
+  // Once the final result is on screen (tab visible), a later plain `/generate` visit opens a
+  // fresh form instead of this job.
+  useEffect(() => {
+    if (!jobId || running || gone || !job) return;
+    const markSeen = () => {
+      if (document.visibilityState === 'visible' && readStoredJob()?.id === jobId) {
+        storeJob({ id: jobId, seen: true });
+      }
+    };
+    markSeen();
+    document.addEventListener('visibilitychange', markSeen);
+    return () => document.removeEventListener('visibilitychange', markSeen);
+  }, [jobId, running, gone, job]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -100,11 +228,12 @@ export function GeneratePage() {
       setFormError(err.error ?? `HTTP ${res.status}`);
       return;
     }
-    const { job } = GenerateJobResponse.parse(await res.json());
+    const { job: started } = GenerateJobResponse.parse(await res.json());
     dispatch({ type: 'reset' });
-    setRunning(true);
-    setJobId(job.id);
-    window.history.replaceState(null, '', `/generate?job=${job.id}`);
+    storeJob({ id: started.id, seen: false });
+    fromStorage.current = false;
+    setJob(started);
+    follow(started.id);
   };
 
   const cancel = async () => {
@@ -112,8 +241,11 @@ export function GeneratePage() {
   };
 
   const startOver = () => {
+    if (jobId) forgetStoredJob(jobId);
     dispatch({ type: 'reset' });
     setJobId(null);
+    setJob(null);
+    setGone(false);
     setRunning(false);
     window.history.replaceState(null, '', '/generate');
   };
@@ -131,9 +263,15 @@ export function GeneratePage() {
       >
         <ProgressView
           progress={progress}
+          inputs={job?.inputs}
           running={running}
+          gone={gone}
           onCancel={() => void cancel()}
           onStartOver={startOver}
+          onPasteText={() => {
+            startOver();
+            setSource('text');
+          }}
         />
       </AppShell>
     );
@@ -348,14 +486,21 @@ const TONE: Record<LogTone, string> = {
 
 function ProgressView({
   progress,
+  inputs,
   running,
+  gone,
   onCancel,
   onStartOver,
+  onPasteText,
 }: {
   progress: ProgressState;
+  inputs?: GenerateJobInputs | undefined;
   running: boolean;
+  gone: boolean;
   onCancel: () => void;
   onStartOver: () => void;
+  /** Back to the form on the offer.txt tab (the URL could not be fetched). */
+  onPasteText: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -376,17 +521,33 @@ function ProgressView({
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-ide-border px-6 py-5">
         <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-1">
           <h1 className="m-0 text-[15px] font-semibold text-white">
-            {done?.title ?? (offer ? `${offer.company}, ${offer.product}` : 'Generating a problem')}
+            {done?.title ??
+              (offer
+                ? `${offer.company}, ${offer.product}`
+                : gone
+                  ? 'Generation not found'
+                  : 'Generating a problem')}
           </h1>
           <span className="text-ide-muted" data-testid="offer-summary">
             {offer
               ? `${offer.language} · ${offer.seniority} · ${offer.domain} · stack: ${offer.stack.join(', ')}`
-              : 'Reading the job offer…'}
+              : gone
+                ? 'Job offer analysis unavailable'
+                : 'Reading the job offer…'}
           </span>
+          {inputs && (
+            <span
+              className="truncate font-mono text-[11px] text-ide-faint"
+              data-testid="inputs-summary"
+              title={inputs.offerUrl}
+            >
+              {describeInputs(inputs)}
+            </span>
+          )}
         </div>
         <div className="flex gap-6 font-mono text-xs">
           <Stat label="Elapsed" value={formatElapsed(progress.startedAt, endMs)} />
-          <Stat label="Stage" value={currentStage(progress)} />
+          <Stat label="Stage" value={gone && !done ? 'stopped' : currentStage(progress)} />
         </div>
         {running ? (
           <button type="button" onClick={onCancel} className={ui.secondary}>
@@ -413,6 +574,21 @@ function ProgressView({
         />
       </div>
 
+      {gone && !done && !progress.error && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-3 border-b border-l-2 border-ide-border border-l-ide-warn px-6 py-3"
+        >
+          <span className="flex-1 text-white">
+            The server no longer knows this generation (it was probably restarted), so it stopped.
+            If it had finished, the problem is in Problems; otherwise start a new one.
+          </span>
+          <Link to="/" className={`${ui.secondary} hover:no-underline`}>
+            Open Problems
+          </Link>
+        </div>
+      )}
+
       {(done || progress.error) && (
         <div
           role="status"
@@ -430,8 +606,15 @@ function ProgressView({
               Open Problems
             </Link>
           )}
+          {!running && progress.error && /paste the offer text/i.test(progress.error) && (
+            <button type="button" onClick={onPasteText} className={ui.primary}>
+              Paste the offer text
+            </button>
+          )}
         </div>
       )}
+
+      {progress.company && <CompanyPanel profile={progress.company} />}
 
       <div className="flex h-[35px] shrink-0 items-center gap-4 border-b border-ide-border bg-ide-bar px-4 text-[11px] font-semibold tracking-[0.8px] text-[#bbbbbb] uppercase">
         <span className="border-b border-white py-2 text-white">Output</span>
@@ -460,7 +643,7 @@ function ProgressView({
         data-testid="steps"
         aria-live="polite"
       >
-        {progress.log.length === 0 && (
+        {progress.log.length === 0 && !gone && (
           <div className="px-6 text-ide-muted">Waiting for the generator…</div>
         )}
         {progress.log.map((l, i) => {
@@ -482,6 +665,94 @@ function ProgressView({
         })}
       </div>
     </main>
+  );
+}
+
+/** Readable source label: `qonto.com/en/blog` (search pages: `web search`). */
+function sourceLabel(raw: string): string {
+  try {
+    const u = new URL(raw);
+    if (/(^|\.)duckduckgo\.com$/.test(u.hostname)) return 'web search';
+    const label = `${u.hostname.replace(/^www\./, '')}${u.pathname.replace(/\/$/, '')}`;
+    return label.length > 48 ? `${label.slice(0, 47)}…` : label;
+  } catch {
+    return raw.slice(0, 48);
+  }
+}
+
+/** Company profile from the research step (public sources, no spoilers). */
+function CompanyPanel({ profile }: { profile: CompanyProfile }) {
+  const rows: [string, string | string[]][] = [
+    ['Entities', profile.entities],
+    ['Stack', profile.stack],
+    ['Engineering', profile.engineering],
+    ['Scale', profile.scale],
+    ['Interview format', profile.interviewFormat],
+  ];
+  return (
+    <details open className="border-b border-ide-border" data-testid="company-profile">
+      <summary className="flex h-[35px] cursor-pointer items-center gap-2 bg-ide-bar px-4 text-[11px] font-semibold tracking-[0.8px] text-[#bbbbbb] uppercase select-none">
+        Company profile
+        <span className="font-normal tracking-normal text-ide-muted normal-case">
+          {profile.company}
+          {profile.website ? ` · ${sourceLabel(profile.website)}` : ''}
+        </span>
+      </summary>
+      <div className="flex flex-col gap-2 px-6 py-3">
+        <p className="m-0 max-w-[900px] text-ide-text">{profile.summary}</p>
+        <dl className="m-0 grid max-w-[900px] grid-cols-[140px_1fr] gap-x-4 gap-y-1.5">
+          {rows.map(([label, value]) =>
+            (Array.isArray(value) ? value.length === 0 : !value || value === 'unknown') ? null : (
+              <div key={label} className="contents">
+                <dt className="text-ide-muted">{label}</dt>
+                <dd className="m-0 text-ide-text">
+                  {Array.isArray(value) ? (
+                    label === 'Engineering' ? (
+                      <ul className="m-0 list-disc pl-4">
+                        {value.map((v) => (
+                          <li key={v}>{v}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <span className="flex flex-wrap gap-1">
+                        {value.map((v) => (
+                          <span
+                            key={v}
+                            className="rounded-sm bg-ide-bar px-1.5 font-mono text-[11px] text-ide-text"
+                          >
+                            {v}
+                          </span>
+                        ))}
+                      </span>
+                    )
+                  ) : (
+                    value
+                  )}
+                </dd>
+              </div>
+            ),
+          )}
+          {profile.sources.length > 0 && (
+            <div className="contents">
+              <dt className="text-ide-muted">Sources</dt>
+              <dd className="m-0 flex flex-wrap gap-x-3 font-mono text-[11px]">
+                {profile.sources.map((s) => (
+                  <a
+                    key={s}
+                    href={s}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="text-ide-link"
+                  >
+                    {sourceLabel(s)}
+                  </a>
+                ))}
+              </dd>
+            </div>
+          )}
+        </dl>
+      </div>
+    </details>
   );
 }
 

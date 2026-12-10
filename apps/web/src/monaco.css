@@ -1,0 +1,20 @@
+/*
+ * Monaco context views: the tooltips of the Find widget buttons, the editor context menu…
+ *
+ * Standalone Monaco mounts them inside the editor's container (StandaloneLayoutService) with
+ * an inline `position: absolute`, so they lay out inside our panels instead of over the page:
+ *   - near the editor's right edge the shrink-to-fit width drops to what's left of the
+ *     container, the text wraps after Monaco has placed the view, and it grows over its anchor;
+ *   - once it pokes past the editor, the `overflow: auto` panel around the editor grows
+ *     scrollbars, the editor shrinks by their width and the anchor moves.
+ * For the Find widget's × that meant the "Close (Escape)" tooltip kept covering the button,
+ * hiding, reappearing, and swallowing the click.
+ *
+ * `fixed` is what Monaco itself uses for context views hosted outside its layout container:
+ * the view is laid out against the viewport and no longer affects the panels. Monaco computes
+ * top/left from the view's own origin, so the placement math is unchanged. (`!important`
+ * because Monaco sets `position` inline on every show.)
+ */
+.context-view {
+  position: fixed !important;
+}

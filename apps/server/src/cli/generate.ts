@@ -26,6 +26,18 @@ export function formatEvent(e: GenerateEventInput | GenerateEvent): string | nul
     }
     case 'offer':
       return `  company: ${e.offer.company} · product: ${e.offer.product}\n  stack: ${e.offer.stack.join(', ')} · seniority: ${e.offer.seniority}\n  domain: ${e.offer.domain} · language: ${e.offer.language}`;
+    case 'company': {
+      const p = e.profile;
+      return [
+        `  profile: ${p.summary}`,
+        p.entities.length ? `  entities: ${p.entities.join(', ')}` : '',
+        p.stack.length ? `  stack: ${p.stack.join(', ')}` : '',
+        `  scale: ${p.scale} · interview format: ${p.interviewFormat}`,
+        `  sources: ${p.sources.join(' ')}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
     case 'validation': {
       const checks = e.checks.map((c) => `${c.ok ? '✔' : '✘'} ${c.name}`).join(' · ');
       const c = e.calibration;

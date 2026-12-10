@@ -16,8 +16,8 @@ over Tailscale at `https://mock-coding.lab.simon-hv.dev` (Launchpad router → N
 │ Top bar: problem title · timer (45/60 min) · Brief · Coach · End      │
 ├──────────┬─────────────────────────────────────┬──────────────────────┤
 │ File     │ Editor (Monaco, tabs, save)         │ Agent panel          │
-│ tree     │                                     │ (chat, streaming,    │
-│          │                                     │  tool calls, diffs   │
+│ tree /   │                                     │ (chat, streaming,    │
+│ Search   │                                     │  tool calls, diffs   │
 │          ├─────────────────────────────────────┤  to accept/reject)   │
 │          │ Bottom: Terminal (xterm) · Run/Test │                      │
 │          │ buttons · Brief tab · Coach tab     │                      │
@@ -48,7 +48,8 @@ A problem is a folder. Seed problems live in `problems/<slug>/` (committed); gen
 ```
 <slug>/
   problem.yaml        manifest (schema in packages/shared)
-  brief.md            what the candidate sees: context, task, constraints (no bug list!)
+  brief.md            what the candidate sees: context, numbered tasks with "Done when",
+                      constraints, how to test (no bug list!) — generated layout in §8
   workspace/          starting code given to the candidate (bugs included)
   Dockerfile          optional; else `runtime.image` is used
   hidden/
@@ -74,8 +75,8 @@ commands:                    # buttons in the bottom bar
   test: pnpm test
   run: pnpm start
 agent:
-  mode: edit                 # edit = agent may propose file edits + commands
-                             # chat = read-only assistant (some interviews forbid editing agents)
+  mode: edit                 # maximum agent mode (§6): edit = candidate may use Ask or Agent
+                             # chat = Ask only (some interviews forbid editing agents)
 bugs:                        # HIDDEN — never sent to the browser nor to the candidate's agent
   - id: off-by-one-pagination
     location: src/ledger/paginate.ts
@@ -112,15 +113,41 @@ Rules:
   output into the bottom panel.
 - Files: tree/read/write API on the host side of the bind mount, path-traversal safe;
   a watcher pushes changes (from the terminal or the agent) to the editor.
+- Search (VS Code style): the session activity bar switches the side bar between Explorer and
+  Search (`Ctrl/Cmd+Shift+F`). `GET /api/sessions/:id/search?q=&regex=&caseSensitive=&wholeWord=`
+  (flags `1`/`true`) returns matches grouped by file (`path`, 1-based `line`/`column`,
+  `length`, a `preview` window + `previewStart`). It runs on the host side of the bind mount
+  with the agent `grep` walker and the file API reader: no symlinks, ignored dirs skipped
+  (`node_modules`, `.git`, caches…), binary and > 2 MB files skipped. Caps: 2000 matches,
+  5000 files, 3 s, lines searched up to 10 000 chars (`truncated: true` when hit). Same origin
+  check; 409 while the workspace is sealed, re-checked after the search. The web debounces
+  (300 ms); clicking a result opens the file and selects the match.
+- Go to definition (Ctrl/Cmd+click, F12, peek): the web loads the workspace's source files
+  (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs/.py/.pyi`, through the file API, ≤ 300 files,
+  ≤ 256 KB each, ≤ 4 MB total, in tree order) as background Monaco models at
+  `file:///workspace/<path>`, shared with the tabs (closed files follow the disk via the
+  watcher, open ones their buffer; all disposed when the session page unmounts). A definition
+  in another file opens its tab with the range selected (Monaco editor opener).
+  - TS/JS: Monaco's TS worker (bundler resolution, `.ts` imports allowed, `allowJs`, eager
+    model sync). No `node_modules` in the browser: package symbols don't resolve and semantic
+    diagnostics stay off.
+  - Python: no language server (containers are offline, the images have no Node for
+    pyright); a client-side resolver over the loaded models handles imports (absolute,
+    relative, aliases, multi-line, package re-exports), `module.attr`, parameters/locals of
+    the enclosing function and file-level `def`/`class`/assignments, then falls back to every
+    `def`/`class` of that name (peek when several). No type inference (`self.x`,
+    `obj.method` use the name fallback).
 - Lifecycle: idle TTL + explicit End; on server start, reap orphan containers by label.
 - arm64 + 16 KB pages: use official `node`/`python` images (no jemalloc-based images).
 
 ## 5. Event log
 
 Every meaningful action is appended to `data/sessions/<id>/events.jsonl` with a timestamp:
-file opened/saved (with diff), terminal command typed (input line) and its exit/output tail,
+file opened/saved (with diff), workspace search (query, options, match/file counts; logged
+server-side, searches less than 1.5 s apart coalesced into the last one), terminal command typed (input line) and its exit/output tail,
 Run/Test clicks with result, agent prompt, agent response, agent tool calls, diff
-proposed/accepted/rejected (+ time spent before deciding), coach hint requested/given, brief
+proposed/accepted/rejected (+ time spent before deciding; auto-accepted ones flagged) and
+reverted, auto-accept toggles, coach hint requested/given, brief
 opened, session start/end. Schema in `packages/shared`. This log is the coach's only input.
 
 ## 6. Agent panel (the candidate's assistant)
@@ -135,9 +162,18 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   - **OpenRouter** (OpenAI-compatible `/api/v1/chat/completions`, streamed, function tools).
     The model picker lists only models whose `supported_parameters` include `tools`
     (`GET https://openrouter.ai/api/v1/models`, fetched server-side, cached 30 min).
+  - Anthropic model dropdown (both Anthropic providers): `GET /api/settings/models?provider=
+    claude-subscription|anthropic-api[&refresh=1]` → `{ provider, models: { id, displayName,
+    description? }[], defaultLabel?, source: live|fallback, error? }`. Subscription: the
+    Agent SDK's `supportedModels()` (spawns the `claude` CLI, no message sent); API key:
+    `GET https://api.anthropic.com/v1/models` with the stored key (header only). Live lists
+    are cached 30 min (per key hash for the API); any failure returns a static list with
+    the reason, scrubbed of keys (never a 5xx). The form shows `default`, the list, and
+    "Other…" which reveals a free-text model id.
 - Settings: `data/settings.json` (600) = `{ provider, model?, anthropicApiKey?,
   openrouterApiKey? }`, edited on the `/settings` page (gear at the bottom of the activity
-  bar; an in-session dialog shows the same form). Keys are **write-only**: the API returns
+  bar; an in-session dialog — opened from the top bar or the agent panel — loads and shows the
+  same form, with the error and a Retry if the load fails). Keys are **write-only**: the API returns
   `hasAnthropicApiKey` / `hasOpenrouterApiKey` booleans, never the value or a mask; error
   messages are scrubbed of keys. One model for everything (agent, coach, debrief, generator);
   `default` = the provider default (`claude` CLI default / `claude-sonnet-5` /
@@ -148,11 +184,62 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   The status bar and the Generate page show `provider · model`; Generate is disabled (and
   the server refuses the job) while not ready. `POST /api/settings/test` makes a real tiny
   call (OpenRouter: `GET /key` + model in the tool list).
-- Tools (every provider): `list_files`, `read_file`, `grep`, and in `edit` mode
+- Modes — an **Ask / Agent** toggle in the panel header (like Cursor Ask/Agent, Copilot
+  Ask/Agent, Claude Code plan mode):
+  - **Ask** (`chat`): read tools only; the agent answers and may show snippets, never edits
+    or runs anything. **Agent** (`edit`): read tools + `propose_edit` and `run_command`.
+  - The problem's `agent.mode` is the **maximum**: `edit` problems start in Agent and the
+    candidate may switch freely; `chat` problems are Ask-only (Agent is disabled; a
+    `set_mode: edit` is refused server-side).
+  - Per session, held by the server (in memory; a new tab gets the current mode, a server
+    restart falls back to the maximum). A switch applies from the next prompt; a running turn
+    keeps its mode. WS: client `{type:'set_mode', mode}`; server `ready` carries `mode` +
+    `maxMode`, and `{type:'mode', mode, maxMode}` is broadcast on change.
+  - Each turn only advertises the tools of its mode to the model (Ask never sees the write
+    tools) and the write tools also refuse outside `edit` (defence in depth). The system
+    prompt names the mode.
+  - Event log: `agent_mode_changed {from, to}` and `agent_prompt.mode`. The coach/debrief
+    snapshot counts Ask vs Agent prompts, switches, and whether the candidate asked before the
+    agent's first proposed edit/command (rubric item 3, "agent usage").
+- Tools (every provider): `list_files`, `read_file`, `grep`, and in Agent mode
   `propose_edit` (shown as a diff, the candidate accepts/rejects) and `run_command`
-  (candidate approves; runs in the container; output returned). `chat` mode: read tools only.
+  (candidate approves; runs in the container; output returned).
+- Auto-accept — two checkboxes under the panel header (Agent-capable problems only; both
+  **off** by default; they only act in Agent mode):
+  - **Auto-accept edits**: a `propose_edit` is written at once, still shown as a diff card
+    ("Diff auto-applied") with **Revert**. The tool result tells the model the candidate has
+    not reviewed it yet.
+  - **Auto-run commands**: a `run_command` runs without the Approve step (shown as "Command
+    auto-run"). No per-command allowlist (out of scope).
+  - Per session, held by the server in memory like the mode (a new tab gets it, a server
+    restart resets to off; chat-only problems keep both off). Read at each proposal, so a
+    change applies even mid-turn. WS: client `{type:'set_auto_accept', edits?, commands?}`;
+    `ready.autoAccept` and a broadcast `{type:'auto_accept', autoAccept}`.
+  - **Revert** (any applied agent edit, auto or manual): client `{type:'revert',
+    proposalId}` → server `{type:'reverted', proposalId, ok, message?}`. It restores the
+    previous content through the file API only if the file still holds exactly what the agent
+    wrote (never clobbers later changes); a file the agent created is not deleted (the
+    candidate removes it). The last 50 applied edits per session are revertible.
+  - Event log: `agent_auto_accept_changed {edits, commands}`; auto decisions are
+    `diff_decided`/`command_decided` with `auto: true` and `decisionMs: 0`; `diff_reverted
+    {proposalId, path}`. The coach/debrief snapshot counts auto-accepted diffs, auto-run
+    commands and reverts **apart** from the "accepted in < 5 s" metric (rubric item 3: an
+    auto-accepted edit was never reviewed; reviewing/reverting it afterwards counts for them).
 - The agent gets the brief + open file as context but never hidden data. It behaves like a
   normal coding assistant (it is not the coach).
+- Connection resilience (`/ws/sessions/:id/agent`): the path goes through NPM (nginx,
+  `proxy_read_timeout` 90 s) and the Launchpad router, so idle sockets must carry traffic.
+  - Heartbeat: the server sends a WebSocket ping frame on every socket (agent, terminal,
+    session events) every 25 s and terminates peers that miss a pong; the agent client also
+    sends `{type:'ping'}` every 20 s (server answers `pong`) and replaces a socket that has
+    been silent for 45 s.
+  - Resume: turn messages carry a per-session `seq`; the server keeps the latest ones (4 MB
+    per session) and `ready` returns `{ busy, stream, resumeFrom }`. A reconnect sends
+    `?stream=<id>&since=<last seq>` and gets the missed messages replayed (a fresh client
+    mid-turn gets the running turn so far). A turn keeps running for 120 s without any socket
+    before it is stopped.
+  - UI: the "Connection lost; reconnecting…" banner only shows after 3 s offline; the first
+    retry is after 250 ms, then backoff up to 5 s.
 
 ## 7. Coach (LLM-as-judge)
 
@@ -185,8 +272,73 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   company's business → generate the package (workspace, brief, tests, hidden tests,
   solution.patch, bugs with hint ladders, notes) → run `validate` in Docker and iterate until
   valid (max N rounds) → save to `data/problems/<slug>/`.
+- **Company research** (step `research`, `apps/server/src/generator/research.ts`), between the
+  offer analysis and the design: reads public pages so the mini-domain mirrors the company's
+  real business.
+  - sources: a keyless web search (DuckDuckGo lite: result titles + snippets for
+    "<company> <product>" and "<company> engineering blog tech stack"; no API key, no
+    settings), the company homepage (analysis `website`, a non-job-board URL in the offer, the
+    offer URL when it is on the company's own domain, else the search result whose domain
+    matches the company name), then the best same-site links from it (engineering / about /
+    product / customers / careers; legal, login and files skipped).
+  - bounded: max 7 fetches (searches included), 8 s per fetch transport, 2 MB per page, 60 s
+    for the whole step, 5 000 chars per page and 20 000 in total. Every fetch goes through
+    `fetchPage` (SSRF guard, re-validated redirects).
+  - the page text goes to the model as untrusted data ("Build a company profile") → summary,
+    business entities, stack, engineering hints, scale, known interview format, domain ideas
+    and a chosen domain (each field length-capped). The public part is the `company` event
+    (`CompanyProfile` in `packages/shared`); the design prompt gets it as `<company_profile>`
+    and the chosen domain replaces the offer analysis' domain (second `offer` event).
+  - never fatal: unknown company, no page fetched, invalid summary or any error → step `done`
+    with "…, using the offer only" and the design runs on the offer alone. A cancel still
+    aborts. Fetched sources are kept in the run folder (`research.json`).
+  - UI: "Researching <company>…" in the output, then a "Company profile" panel (summary,
+    entities, stack, engineering, scale, interview format, source links) in the job view.
 - Exposed as a CLI (`pnpm generate --offer <url|file>`) and a UI form (job runs on the server,
   progress streamed). Generation never shows the bugs to the user in the UI.
+- **Brief structure** (`apps/server/src/generator/brief.ts`, prompt in `prompts.ts` docsPrompt):
+  `# <title>` then these `##` sections in order — `Context` (team, product, time budget, "not
+  expected to finish everything"), `What you're working on` (codebase tour), `Your tasks`
+  (`### Task 1 — …` numbered in order: one symptom-only support ticket per bug, the feature last
+  with its contract; every task ends with a `**Done when:**` line), optional `Open questions`
+  (only points the hidden tests do not check, flagged as left open on purpose: decide and state
+  the assumption), optional `Stretch (optional, not graded)`, `Constraints and AI usage`,
+  `How to run and test` (must give the test command), `What "done" looks like` (incl. the
+  end-of-session summary of what is unfinished or risky). The docs step rejects a brief that
+  misses a section/task/"Done when" or leaks hidden data (bug ids, hint wording, mechanisms,
+  hidden test file names, "planted"/"intentionally introduced" wording) and regenerates it with
+  the reasons as feedback (3 attempts, then the job fails; nothing is saved).
+- Calibration against real AI-assisted interview formats (sources, seniority × duration
+  table, brief template, planned generator changes): `docs/RESEARCH-real-interviews.md`.
+- Offer URLs are fetched by the shared page fetcher (`apps/server/src/net/fetcher.ts`,
+  `fetchPage`; also used by the company research):
+  - transports in order: **impersonated Safari** (`impit`, Rust/napi with prebuilt arm64
+    binaries, profile `ios18`: real Safari TLS + HTTP/2 fingerprint) → plain Node http(s) with
+    desktop Safari headers. The next transport is tried on error, bot-protection page
+    (401/403/429, Cloudflare/DataDome/PerimeterX/Imperva/Akamai/AWS WAF challenge) or non-2xx.
+  - http(s) only, no credentials in URLs, manual redirects (max 5, each hop re-validated,
+    cookies carried within one fetch), 20 s per transport, 5 MB decoded-size cap.
+  - **SSRF guard** (`net/ssrf.ts`): every hop is resolved and refused if any address is
+    private, loopback, link-local, CGNAT/Tailscale, multicast, reserved, or an IPv4-mapped /
+    NAT64 / 6to4 form of those; `localhost`/`.local`/`.internal`/`.home.arpa` names are refused
+    unresolved. The check also runs inside the socket's DNS lookup (plain transport) and in a
+    loopback CONNECT proxy that impit is forced through (`net/guardProxy.ts`, random
+    credential, tunnels only), so the vetted IP is the one dialled (no DNS-rebinding window).
+  - board quirks in `generator/offer.ts`: LinkedIn `/jobs/view/<id>` → the public guest job
+    endpoint; Indeed's embedded `sanitizedJobDescription`; JSON-LD with an entity-encoded type.
+  - still blocked → the job fails with "`<host>` blocked automated access — paste the offer
+    text instead" and the UI offers a button that reopens the form on the offer.txt tab.
+- Jobs (one at a time) live in server memory: `GET /api/generate/jobs` lists running + recently
+  finished jobs (24 h, last 10) with public fields only (status, inputs echo — a pasted offer
+  as its length —, title, problemId; no events). `GET /api/generate/jobs/:id/events` (SSE)
+  replays the job's past events then streams live; events carry `id: <index>` so a
+  reconnect with `Last-Event-ID` resumes without duplicates; a `ping` event every 15 s lets
+  the page detect a dead stream; open streams are ended on shutdown.
+- The Generate page survives a reload: it follows `/generate?job=<id>`, else the job stored
+  in localStorage (until its final result has been shown), else a job running on the server.
+  It restores the log, inputs summary, Cancel and the result link. A job the server no longer
+  knows (restart) shows a "gone" notice (or, for a stale stored id, just the form). The
+  status bar of the other pages shows "Generating a problem…" while a job runs.
 
 ## 9. Security
 

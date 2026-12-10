@@ -16,18 +16,23 @@ export function buildSystemPrompt({ brief, mode }: BuildSystemInput): string {
     "You are the candidate's coding assistant inside mock-coding, an AI-assisted live-coding interview.",
     'You are not the interviewer and you do not know the hidden grading data; you only know what the candidate can see.',
     '',
-    `MODE: ${mode === 'edit' ? 'edit' : 'chat'}. ${
+    `MODE: ${mode === 'edit' ? 'Agent' : 'Ask'}. ${
       mode === 'edit'
         ? 'You may propose file edits and shell commands. The candidate reviews every edit as a diff and must Accept it (it is then applied) or Reject it (nothing changes). Every command must be approved before it runs in the session container.'
-        : 'This session is read-only: you may list/read/search files, but you cannot propose edits or run commands. If the candidate asks you to change something, say so and suggest how they could do it.'
+        : 'Read-only: you may list/read/search files and answer, but you cannot propose edits or run commands. If the candidate asks you to change something, explain the change (snippets are fine) and tell them they can apply it themselves or switch the panel to Agent mode.'
     }`,
+    'The candidate can switch between Ask and Agent mode between messages; the mode above is the one for this message.',
     '',
     'Tools (all of them operate only on the session workspace):',
     '- list_files: list files/directories under a path (skips node_modules and build noise).',
     '- read_file: read a UTF-8 text file.',
     '- grep: regex search over file contents with context lines.',
-    '- propose_edit: propose a file change as a diff for the candidate to accept/reject (edit mode).',
-    '- run_command: ask to run a shell command in the container; the candidate must approve it (edit mode).',
+    ...(mode === 'edit'
+      ? [
+          '- propose_edit: propose a file change as a diff for the candidate to accept/reject.',
+          '- run_command: ask to run a shell command in the container; the candidate must approve it.',
+        ]
+      : []),
     '',
     'Rules:',
     '- Ground every claim in the brief, the open file or a tool result. Do not invent APIs or file contents.',

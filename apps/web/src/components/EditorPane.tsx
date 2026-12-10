@@ -1,7 +1,9 @@
 import Editor, { type OnMount } from '@monaco-editor/react';
+import type * as MonacoApi from 'monaco-editor';
 import { useCallback, useEffect, useRef } from 'react';
 import { isDirty, type EditorTab } from '../lib/editorTabs';
 import { languageForPath } from '../lib/language';
+import { modelUri, workspacePathOf } from '../lib/workspaceIndex';
 
 export interface EditorPaneProps {
   tabs: EditorTab[];
@@ -11,10 +13,28 @@ export interface EditorPaneProps {
   onChange: (path: string, content: string) => void;
   onSave: (path: string) => void;
   onResolveConflict: (path: string, choice: 'disk' | 'mine') => void;
+  /** Go to a range (Search view result): applied once the file's model is in the editor. */
+  reveal?: EditorReveal | null;
+  /** Go to definition / peek "open" landed in another workspace file. */
+  onOpenLocation?: (location: EditorLocation) => void;
 }
 
-/** Monaco models live at `file:///workspace/<path>` so each tab keeps its own undo stack. */
-const modelPath = (path: string) => `file:///workspace/${path}`;
+export interface EditorLocation {
+  path: string;
+  line: number;
+  column: number;
+  /** Selection end (defaults to `line` / `column`: a caret). */
+  endLine?: number;
+  endColumn?: number;
+}
+
+export interface EditorReveal extends EditorLocation {
+  /** Distinguishes two clicks on the same result. */
+  seq: number;
+}
+
+/** Monaco models live at `file:///workspace/<path>` (one per file: tabs + background index). */
+const modelPath = modelUri;
 
 export function EditorPane(props: EditorPaneProps) {
   const { tabs, active } = props;
@@ -50,13 +70,80 @@ export function EditorPane(props: EditorPaneProps) {
     };
   }, [relayout]);
 
+  // The file may still be loading (or the editor mounting) when a result is clicked: try on
+  // every render and on mount, apply once when the editor shows that file's model.
+  const appliedReveal = useRef<number | null>(null);
+  const applyReveal = useCallback(() => {
+    const reveal = latest.current.reveal;
+    const editor = editorRef.current;
+    if (!reveal || !editor || appliedReveal.current === reveal.seq) return;
+    const model = editor.getModel();
+    if (!model || model.uri.path !== `/workspace/${reveal.path}`) return;
+    appliedReveal.current = reveal.seq;
+    const range = {
+      startLineNumber: reveal.line,
+      startColumn: reveal.column,
+      endLineNumber: reveal.endLine ?? reveal.line,
+      endColumn: reveal.endColumn ?? reveal.column,
+    };
+    editor.setSelection(range);
+    editor.focus();
+    // Right after a model switch the view isn't laid out yet: revealing now scrolls the line
+    // horizontally as if the viewport were a few characters wide.
+    requestAnimationFrame(() => {
+      if (editor.getModel() !== model) return;
+      editor.setScrollLeft(0);
+      editor.revealRangeInCenterIfOutsideViewport(range);
+    });
+  }, []);
+  useEffect(() => {
+    applyReveal();
+  });
+
+  // The standalone editor can't switch files by itself: definitions in another file (Ctrl/Cmd
+  // +click, F12, "open" from peek) come through this opener and open the file's tab.
+  const opener = useRef<{ dispose(): void } | null>(null);
+  useEffect(() => () => opener.current?.dispose(), []);
+
   const onMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
       const path = latest.current.active;
       if (path) latest.current.onSave(path);
     });
+    opener.current?.dispose();
+    const handler: MonacoApi.editor.ICodeEditorOpener = {
+      openCodeEditor(source, resource, selectionOrPosition) {
+        const path = workspacePathOf(resource.path);
+        const onOpen = latest.current.onOpenLocation;
+        // Same file: let Monaco move the cursor itself.
+        if (
+          source !== editorRef.current ||
+          resource.toString() === source.getModel()?.uri.toString() ||
+          resource.scheme !== 'file' ||
+          path === null ||
+          !onOpen
+        ) {
+          return false;
+        }
+        const s = selectionOrPosition;
+        const location: EditorLocation =
+          s && 'startLineNumber' in s
+            ? {
+                path,
+                line: s.startLineNumber,
+                column: s.startColumn,
+                endLine: s.endLineNumber,
+                endColumn: s.endColumn,
+              }
+            : { path, line: s?.lineNumber ?? 1, column: s?.column ?? 1 };
+        onOpen(location);
+        return true;
+      },
+    };
+    opener.current = (monaco as typeof MonacoApi).editor.registerEditorOpener(handler);
     requestAnimationFrame(relayout);
+    applyReveal();
   };
 
   return (
@@ -157,6 +244,8 @@ export function EditorPane(props: EditorPaneProps) {
             language={languageForPath(tab.path)}
             value={tab.content}
             theme="vs-dark"
+            // Models are shared with the background index (useWorkspaceModels disposes them).
+            keepCurrentModel
             onMount={onMount}
             onChange={(value) => props.onChange(tab.path, value ?? '')}
             options={{

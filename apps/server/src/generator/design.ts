@@ -13,8 +13,52 @@ export const OfferAnalysis = z.object({
     .min(1),
   chosen_domain: z.object({ name: z.string().min(1), why: z.string().min(1) }),
   language: GeneratorLanguage,
+  /** Company homepage if the offer states it (research starting point). */
+  website: z.string().nullish(),
 });
 export type OfferAnalysis = z.infer<typeof OfferAnalysis>;
+
+/** Caps `s` at `max` chars, cutting at a sentence or word boundary with an ellipsis. */
+export function clip(s: string, max: number): string {
+  const t = s.trim().replace(/\s+/g, ' ');
+  if (t.length <= max) return t;
+  const head = t.slice(0, max - 1);
+  const sentence = head.lastIndexOf('. ');
+  if (sentence >= max * 0.6) return head.slice(0, sentence + 1);
+  const space = head.lastIndexOf(' ');
+  return `${(space >= max * 0.6 ? head.slice(0, space) : head).replace(/[\s,;:(–-]+$/, '')}…`;
+}
+
+const text = (max: number) => z.string().transform((s) => clip(s, max));
+const list = (n: number, max: number) =>
+  z
+    .array(z.string())
+    .default([])
+    .transform((a) =>
+      a
+        .map((s) => clip(s, max))
+        .filter(Boolean)
+        .slice(0, n),
+    );
+
+/**
+ * Step 2b — model summary of the company research. Built from untrusted web text, so every
+ * field is length-capped; the public part becomes the `company` event.
+ */
+export const CompanyResearch = z.object({
+  summary: text(700).pipe(z.string().min(1)),
+  entities: list(15, 60),
+  stack: list(15, 40),
+  engineering: list(6, 240),
+  scale: text(240).default('unknown'),
+  interview_format: text(240).default('unknown'),
+  domain_ideas: z
+    .array(z.object({ name: text(120), description: text(300) }))
+    .default([])
+    .transform((a) => a.filter((d) => d.name).slice(0, 4)),
+  chosen_domain: z.object({ name: text(120), why: text(300) }).nullish(),
+});
+export type CompanyResearch = z.infer<typeof CompanyResearch>;
 
 export const BUG_KINDS = [
   'logic',

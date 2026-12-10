@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { GenerateEvent } from '@mock-coding/shared';
+import { GenerateEvent, GenerateJobList } from '@mock-coding/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { fakeBackend } from '../sessions/testFixtures.js';
@@ -105,8 +105,8 @@ describe('generator routes', () => {
     expect(sse.headers['content-type']).toMatch(/text\/event-stream/);
     const events = sse.body
       .split('\n\n')
-      .filter((b) => b.startsWith('data: '))
-      .map((b) => GenerateEvent.parse(JSON.parse(b.slice(6))));
+      .filter((b) => b.startsWith('id: '))
+      .map((b) => GenerateEvent.parse(JSON.parse(b.split('\ndata: ')[1] ?? '')));
     expect(events.map((e) => e.type)).toEqual(['step', 'step', 'done']);
     expect(events.at(-1)).toMatchObject({
       type: 'done',
@@ -161,6 +161,138 @@ describe('generator routes', () => {
     const view2 = await app2.inject({ method: 'GET', url: `/api/generate/jobs/${id2}` });
     expect(view2.body).toContain('could not extract enough text');
     await app2.close();
+  });
+
+  it('lists running and finished jobs with public fields only (no events, no offer text)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { app, jobs } = await makeApp(leakyRun(gate));
+    expect((await app.inject({ method: 'GET', url: '/api/generate/jobs' })).json()).toEqual({
+      jobs: [],
+    });
+    const id = (
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/generate',
+          payload: { offerText: OFFER_TEXT, language: 'typescript', durationMinutes: 45 },
+        })
+      ).json() as { job: { id: string; inputs: unknown } }
+    ).job.id;
+
+    const running = await app.inject({ method: 'GET', url: '/api/generate/jobs' });
+    expect(running.statusCode).toBe(200);
+    const list = GenerateJobList.parse(running.json());
+    expect(list.jobs).toEqual([
+      {
+        id,
+        status: 'running',
+        createdAt: expect.any(String) as string,
+        inputs: {
+          source: 'text',
+          offerChars: OFFER_TEXT.length,
+          language: 'typescript',
+          durationMinutes: 45,
+        },
+      },
+    ]);
+
+    release();
+    await jobs.get(id)?.done;
+    const done = await app.inject({ method: 'GET', url: '/api/generate/jobs' });
+    expect(GenerateJobList.parse(done.json()).jobs[0]).toMatchObject({
+      id,
+      status: 'done',
+      finishedAt: expect.any(String) as string,
+      title: 'Invoice reminders',
+      problemId: 'invoice-reminders-ts',
+    });
+    const view = await app.inject({ method: 'GET', url: `/api/generate/jobs/${id}` });
+    for (const body of [running.body, done.body, view.body]) {
+      for (const canary of Object.values(CANARY)) expect(body).not.toContain(canary);
+      // The pasted offer is the user's, but it is never echoed back (only its length).
+      expect(body).not.toContain(OFFER_TEXT.slice(0, 40));
+    }
+    expect(done.body).not.toContain('"events"');
+  });
+
+  it('forgets old finished jobs', async () => {
+    let now = Date.parse('2026-12-10T10:00:00.000Z');
+    const jobs = new GeneratorJobs({
+      prepare: async (req) => ({ offer: { text: req.offerText }, provider: new FakeProvider() }),
+      run: leakyRun(),
+      keepFinishedMs: 3600_000,
+      maxFinished: 2,
+      now: () => now,
+    });
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const job = jobs.start({ offerUrl: `https://example.com/job/${i}` });
+      ids.push(job.id);
+      await job.done;
+    }
+    expect(jobs.list().map((j) => j.id)).toEqual([ids[2], ids[1]]);
+    expect(jobs.list()[0]?.inputs).toEqual({
+      source: 'url',
+      offerUrl: 'https://example.com/job/2',
+    });
+    now += 2 * 3600_000;
+    expect(jobs.list()).toEqual([]);
+    await jobs.close();
+  });
+
+  it('numbers SSE events and resumes after Last-Event-ID', async () => {
+    const { app, jobs } = await makeApp(leakyRun());
+    const id = (
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/generate',
+          payload: { offerUrl: 'https://example.com/job' },
+        })
+      ).json() as { job: { id: string } }
+    ).job.id;
+    await jobs.get(id)?.done;
+    const ids = (body: string) =>
+      body
+        .split('\n\n')
+        .filter((b) => b.startsWith('id: '))
+        .map((b) => Number(b.split('\n')[0]?.slice(4)));
+    const full = await app.inject({ method: 'GET', url: `/api/generate/jobs/${id}/events` });
+    expect(ids(full.body)).toEqual([0, 1, 2]);
+    const resumed = await app.inject({
+      method: 'GET',
+      url: `/api/generate/jobs/${id}/events`,
+      headers: { 'last-event-id': '1' },
+    });
+    expect(ids(resumed.body)).toEqual([2]);
+    expect(resumed.body).toContain('event: end');
+  });
+
+  it('ends open event streams on shutdown instead of hanging', async () => {
+    const { app: local } = await makeApp(
+      (opts) =>
+        new Promise((_, reject) => {
+          opts.emit({ type: 'step', step: 'design', status: 'started' });
+          opts.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    app = undefined; // closed here
+    const id = (
+      (
+        await local.inject({
+          method: 'POST',
+          url: '/api/generate',
+          payload: { offerUrl: 'https://example.com/job' },
+        })
+      ).json() as { job: { id: string } }
+    ).job.id;
+    const sse = local.inject({ method: 'GET', url: `/api/generate/jobs/${id}/events` });
+    await new Promise((r) => setTimeout(r, 50));
+    await local.close();
+    const body = (await sse).body;
+    expect(body).toContain('id: 0\n');
+    expect(body).not.toContain('event: end');
   });
 
   it('cancels a running job', async () => {

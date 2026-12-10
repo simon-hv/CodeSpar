@@ -4,12 +4,14 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   OpenRouterModelsResponse,
+  ProviderModelsResponse,
   SettingsStatus,
   SettingsTestResult,
   SettingsView,
 } from '@mock-coding/shared';
 import { buildApp } from './app.js';
 import { prepareGeneration } from './generator/setup.js';
+import { clearProviderModelsCache, type SubscriptionModelLister } from './llm/anthropicModels.js';
 import { clearModelsCache } from './llm/openrouter.js';
 import { fakeBackend } from './sessions/testFixtures.js';
 import { settingsPath } from './settings.js';
@@ -23,6 +25,9 @@ let app: Awaited<ReturnType<typeof buildApp>>;
 /** Scripted responses for the mocked fetch (OpenRouter / Anthropic). */
 let responses: ((url: string, init?: RequestInit) => Response)[] = [];
 let fetched: { url: string; init?: RequestInit }[] = [];
+/** Stands in for the Agent SDK `supportedModels()` call. */
+let subscriptionModels: SubscriptionModelLister;
+let subscriptionCalls = 0;
 
 const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
@@ -40,7 +45,7 @@ beforeAll(async () => {
     {
       problemRoots: [],
       sessions: { dataDir, backend: fakeBackend() },
-      settings: { fetch: mockFetch },
+      settings: { fetch: mockFetch, listSubscriptionModels: () => subscriptionModels() },
     },
   );
   await app.ready();
@@ -55,6 +60,26 @@ beforeEach(() => {
   responses = [];
   fetched = [];
   clearModelsCache();
+  clearProviderModelsCache();
+  subscriptionCalls = 0;
+  subscriptionModels = () => {
+    subscriptionCalls++;
+    return Promise.resolve([
+      {
+        value: 'default',
+        resolvedModel: 'claude-opus-9',
+        displayName: 'Default (recommended)',
+        description: 'Opus 9',
+      },
+      {
+        value: 'opus',
+        resolvedModel: 'claude-opus-9',
+        displayName: 'Opus 9',
+        description: 'Complex work',
+      },
+      { value: 'claude-sonnet-8', displayName: 'Sonnet 8', description: 'Routine' },
+    ]);
+  };
 });
 
 function put(body: unknown) {
@@ -216,6 +241,111 @@ describe('GET /api/settings/openrouter-models', () => {
     responses = [() => new Response('down', { status: 503 })];
     const res = await app.inject({ method: 'GET', url: '/api/settings/openrouter-models' });
     expect(res.statusCode).toBe(502);
+  });
+});
+
+describe('GET /api/settings/models', () => {
+  const get = (query: string) => app.inject({ method: 'GET', url: `/api/settings/models${query}` });
+
+  it('400 on a missing or unsupported provider', async () => {
+    expect((await get('')).statusCode).toBe(400);
+    expect((await get('?provider=openrouter')).statusCode).toBe(400);
+  });
+
+  it('subscription: lists the SDK models without `default`, cached', async () => {
+    const res = await get('?provider=claude-subscription');
+    expect(res.statusCode).toBe(200);
+    const body = ProviderModelsResponse.parse(res.json());
+    expect(body).toMatchObject({ provider: 'claude-subscription', source: 'live' });
+    expect(body.defaultLabel).toBe('Opus 9');
+    expect(body.models.map((m) => m.id)).toEqual(['opus', 'claude-sonnet-8']);
+    expect(body.models[0]).toEqual({
+      id: 'opus',
+      displayName: 'Opus 9',
+      description: '→ claude-opus-9 · Complex work',
+    });
+    await get('?provider=claude-subscription');
+    expect(subscriptionCalls).toBe(1);
+    await get('?provider=claude-subscription&refresh=1');
+    expect(subscriptionCalls).toBe(2);
+  });
+
+  it('subscription: falls back to the static list when the CLI fails', async () => {
+    subscriptionModels = () => Promise.reject(new Error('claude: not logged in'));
+    const body = ProviderModelsResponse.parse((await get('?provider=claude-subscription')).json());
+    expect(body.source).toBe('fallback');
+    expect(body.models.map((m) => m.id)).toEqual(['opus', 'sonnet', 'haiku']);
+    expect(body.error).toContain('not logged in');
+  });
+
+  it('API key: lists /v1/models with the stored key (header only), paginated', async () => {
+    await put({ provider: 'anthropic-api', model: 'default', anthropicApiKey: ANTHROPIC_KEY });
+    responses = [
+      () =>
+        Response.json({
+          data: [{ id: 'claude-new-1', display_name: 'Claude New 1' }],
+          has_more: true,
+          last_id: 'claude-new-1',
+        }),
+      () => Response.json({ data: [{ id: 'claude-old-0' }], has_more: false }),
+    ];
+    const res = await get('?provider=anthropic-api');
+    expectNoKey(res.payload);
+    const body = ProviderModelsResponse.parse(res.json());
+    expect(body).toMatchObject({ source: 'live', defaultLabel: 'claude-sonnet-5' });
+    expect(body.models).toEqual([
+      { id: 'claude-new-1', displayName: 'Claude New 1' },
+      { id: 'claude-old-0', displayName: 'claude-old-0' },
+    ]);
+    expect(fetched).toHaveLength(2);
+    expect(fetched[0]!.url).toMatch(/^https:\/\/api\.anthropic\.com\/v1\/models\?/);
+    expect(fetched[0]!.url).not.toContain(ANTHROPIC_KEY);
+    expect(fetched[1]!.url).toContain('after_id=claude-new-1');
+    expect((fetched[0]!.init?.headers as Record<string, string>)['x-api-key']).toBe(ANTHROPIC_KEY);
+    // Cached for the same key.
+    await get('?provider=anthropic-api');
+    expect(fetched).toHaveLength(2);
+  });
+
+  it('API key: an error echoing the key falls back with the key scrubbed', async () => {
+    await put({ provider: 'anthropic-api', model: 'default', anthropicApiKey: ANTHROPIC_KEY });
+    responses = [
+      () =>
+        Response.json(
+          {
+            error: { type: 'authentication_error', message: `invalid x-api-key ${ANTHROPIC_KEY}` },
+          },
+          { status: 401 },
+        ),
+    ];
+    const res = await get('?provider=anthropic-api');
+    expect(res.statusCode).toBe(200);
+    expectNoKey(res.payload);
+    const body = ProviderModelsResponse.parse(res.json());
+    expect(body.source).toBe('fallback');
+    expect(body.error).toContain('401');
+    expect(body.error).toContain('[redacted]');
+    expect(body.models.map((m) => m.id)).toContain('claude-sonnet-5');
+  });
+
+  it('API key: a network error echoing the key is scrubbed too', async () => {
+    await put({ provider: 'anthropic-api', model: 'default', anthropicApiKey: ANTHROPIC_KEY });
+    responses = [
+      () => {
+        throw new Error(`connect ECONNREFUSED (key ${ANTHROPIC_KEY})`);
+      },
+    ];
+    const res = await get('?provider=anthropic-api');
+    expectNoKey(res.payload);
+    expect(ProviderModelsResponse.parse(res.json()).source).toBe('fallback');
+  });
+
+  it('API key: no stored key → static list, no request', async () => {
+    await put({ provider: 'anthropic-api', model: 'default', anthropicApiKey: '' });
+    const body = ProviderModelsResponse.parse((await get('?provider=anthropic-api')).json());
+    expect(body.source).toBe('fallback');
+    expect(body.error).toMatch(/No Anthropic API key stored/);
+    expect(fetched).toHaveLength(0);
   });
 });
 
