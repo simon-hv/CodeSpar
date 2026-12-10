@@ -1,6 +1,8 @@
 import {
+  type AnthropicProviderKind,
   CoachHistoryResponse,
   OpenRouterModelsResponse,
+  ProviderModelsResponse,
   SettingsStatus,
   type SettingsTestRequest,
   SettingsTestResult,
@@ -97,6 +99,12 @@ export const api = {
   /** Active provider + model and whether it can run (no secrets). */
   settingsStatus: (refresh = false) =>
     request(SettingsStatus, `/api/settings/status${refresh ? '?refresh=1' : ''}`),
+  /** Anthropic models (CLI / API list, or a static fallback with the reason). */
+  providerModels: (provider: AnthropicProviderKind, refresh = false) =>
+    request(
+      ProviderModelsResponse,
+      `/api/settings/models?provider=${enc(provider)}${refresh ? '&refresh=1' : ''}`,
+    ),
   /** OpenRouter models that support tool calling (fetched + cached by the server). */
   openrouterModels: (refresh = false) =>
     request(

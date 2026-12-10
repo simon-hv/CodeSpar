@@ -1,5 +1,6 @@
-import { SettingsTestRequest, SettingsUpdate } from '@mock-coding/shared';
+import { AnthropicProviderKind, SettingsTestRequest, SettingsUpdate } from '@mock-coding/shared';
 import type { FastifyInstance } from 'fastify';
+import { listProviderModels, type SubscriptionModelLister } from './llm/anthropicModels.js';
 import { listToolModels } from './llm/openrouter.js';
 import { allowedOriginHosts, isAllowedOrigin } from './sessions/origin.js';
 import {
@@ -20,6 +21,8 @@ export interface SettingsRoutesOptions {
   allowedOriginHosts?: string[];
   /** Tests: mock the OpenRouter/Anthropic HTTP calls. */
   fetch?: typeof fetch;
+  /** Tests: replaces the Agent SDK `supportedModels()` call. */
+  listSubscriptionModels?: SubscriptionModelLister;
 }
 
 /**
@@ -30,6 +33,8 @@ export interface SettingsRoutesOptions {
  *   PUT  /api/settings                    → SettingsView (keys: omit = keep, "" = remove)
  *   GET  /api/settings/status             → SettingsStatus (cheap readiness check)
  *   POST /api/settings/test               → SettingsTestResult (real call, not persisted)
+ *   GET  /api/settings/models?provider=   → Anthropic models (CLI / API list, cached; static
+ *                                           fallback with a scrubbed reason, never a 5xx)
  *   GET  /api/settings/openrouter-models  → tool-calling models (server-side fetch, cached)
  */
 export async function settingsRoutes(app: FastifyInstance, opts: SettingsRoutesOptions) {
@@ -63,6 +68,23 @@ export async function settingsRoutes(app: FastifyInstance, opts: SettingsRoutesO
     const candidate = applyTestRequest(await loadSettings(opts.dataDir), body.data);
     return testSettings(candidate, { fetch: opts.fetch });
   });
+
+  app.get<{ Querystring: { provider?: string; refresh?: string } }>(
+    '/api/settings/models',
+    async (req, reply) => {
+      const provider = AnthropicProviderKind.safeParse(req.query.provider);
+      if (!provider.success) {
+        return reply.code(400).send({
+          error: 'provider must be claude-subscription or anthropic-api',
+        });
+      }
+      return listProviderModels(provider.data, await loadSettings(opts.dataDir), {
+        refresh: req.query.refresh === '1',
+        fetch: opts.fetch,
+        listSubscriptionModels: opts.listSubscriptionModels,
+      });
+    },
+  );
 
   app.get<{ Querystring: { refresh?: string } }>(
     '/api/settings/openrouter-models',

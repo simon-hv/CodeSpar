@@ -13,7 +13,7 @@ import { DebriefService } from './debrief/service.js';
 import { debriefRoutes } from './debrief/routes.js';
 import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
 import { sessionRoutes } from './sessions/routes.js';
-import { settingsRoutes } from './settingsRoutes.js';
+import { settingsRoutes, type SettingsRoutesOptions } from './settingsRoutes.js';
 
 const VERSION = '0.0.0';
 
@@ -39,7 +39,7 @@ export interface AppOptions {
     observer?: CoachServiceOptions['observer'];
   };
   /** Settings API: mock fetch for the OpenRouter/Anthropic checks (tests). */
-  settings?: { fetch?: typeof fetch };
+  settings?: Pick<SettingsRoutesOptions, 'fetch' | 'listSubscriptionModels'>;
   /** Problem generator jobs (tests inject a fake pipeline). */
   generatorJobs?: GeneratorJobs;
   /** SPEC §7 debrief tuning (provider/timings). */
@@ -90,7 +90,7 @@ export async function buildApp(opts: FastifyServerOptions = {}, appOpts: AppOpti
     // Same container backend as the sessions (tests: the fake one).
     backend: appOpts.sessions?.backend,
   });
-  await app.register(settingsRoutes, { dataDir: manager.dataDir, fetch: appOpts.settings?.fetch });
+  await app.register(settingsRoutes, { ...appOpts.settings, dataDir: manager.dataDir });
 
   // SPEC §7 debrief: grades + writes report.json before the session container is stopped.
   const debrief = new DebriefService({

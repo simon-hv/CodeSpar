@@ -162,6 +162,14 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   - **OpenRouter** (OpenAI-compatible `/api/v1/chat/completions`, streamed, function tools).
     The model picker lists only models whose `supported_parameters` include `tools`
     (`GET https://openrouter.ai/api/v1/models`, fetched server-side, cached 30 min).
+  - Anthropic model dropdown (both Anthropic providers): `GET /api/settings/models?provider=
+    claude-subscription|anthropic-api[&refresh=1]` → `{ provider, models: { id, displayName,
+    description? }[], defaultLabel?, source: live|fallback, error? }`. Subscription: the
+    Agent SDK's `supportedModels()` (spawns the `claude` CLI, no message sent); API key:
+    `GET https://api.anthropic.com/v1/models` with the stored key (header only). Live lists
+    are cached 30 min (per key hash for the API); any failure returns a static list with
+    the reason, scrubbed of keys (never a 5xx). The form shows `default`, the list, and
+    "Other…" which reveals a free-text model id.
 - Settings: `data/settings.json` (600) = `{ provider, model?, anthropicApiKey?,
   openrouterApiKey? }`, edited on the `/settings` page (gear at the bottom of the activity
   bar; an in-session dialog shows the same form). Keys are **write-only**: the API returns
