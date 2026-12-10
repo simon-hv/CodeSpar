@@ -34,7 +34,7 @@ beforeAll(async () => {
       // tests stay fast and independent of any configured model.
       coach: {
         createProvider: () => ({
-          id: 'api-key',
+          id: 'anthropic-api',
           async stream() {
             return 'not a debrief';
           },

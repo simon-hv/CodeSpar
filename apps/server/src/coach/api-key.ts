@@ -9,7 +9,7 @@ export function createCoachApiKeyProvider(apiKey: string, model: string): CoachP
   const client = new Anthropic({ apiKey });
 
   return {
-    id: 'api-key',
+    id: 'anthropic-api',
     async stream(input: CoachTurnInput): Promise<string> {
       const message = await client.messages.create(
         {

@@ -17,7 +17,7 @@ export function createApiKeyProvider(apiKey: string, model: string): AgentProvid
   const client = new Anthropic({ apiKey });
 
   return {
-    id: 'api-key',
+    id: 'anthropic-api',
     async streamTurn(input: AgentTurnInput): Promise<AgentTurnResult> {
       const messages: MessageParam[] = [{ role: 'user', content: input.prompt }];
       let text = '';

@@ -11,7 +11,7 @@ export function createCoachSubscriptionProvider(opts: {
   cwd: string;
 }): CoachProvider {
   return {
-    id: 'subscription',
+    id: 'claude-subscription',
     async stream(input: CoachTurnInput): Promise<string> {
       const controller = new AbortController();
       const onAbort = () => controller.abort();

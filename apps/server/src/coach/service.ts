@@ -2,13 +2,8 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import type {
-  AgentSettings,
-  CoachHistoryEntry,
-  CoachReply,
-  CoachSource,
-} from '@mock-coding/shared';
-import { loadSettings } from '../agent/settings.js';
+import type { CoachHistoryEntry, CoachReply, CoachSource, Settings } from '@mock-coding/shared';
+import { loadSettings, settingsStatus } from '../settings.js';
 import { readBrief } from '../problems/loader.js';
 import { readEvents } from '../sessions/eventLog.js';
 import type { SessionManager } from '../sessions/manager.js';
@@ -43,7 +38,7 @@ export interface CoachServiceOptions {
   manager: SessionManager;
   dataDir: string;
   /** Overrides the provider factory (tests inject a fake). */
-  createProvider?: (settings: AgentSettings, ctx: CoachProviderContext) => CoachProvider;
+  createProvider?: (settings: Settings, ctx: CoachProviderContext) => CoachProvider;
   observer?: ObserverOptions;
   /** Per-request timeout (default 30 s). */
   timeoutMs?: number;
@@ -107,11 +102,9 @@ export class CoachService {
     const problem = this.manager.problemOf(sessionId); // 404 when ended/unknown
     const sessionDir = await this.manager.sessionDir(sessionId);
     const settings = await loadSettings(this.dataDir);
-    if (settings.provider === 'api-key' && !settings.apiKey) {
-      throw new CoachError(
-        'No coach model configured: add an Anthropic API key in Settings or switch to the Claude subscription.',
-        409,
-      );
+    const status = settingsStatus(settings);
+    if (!status.ready) {
+      throw new CoachError(`No coach model available: ${status.reason ?? 'check Settings.'}`, 409);
     }
 
     const trimmed = question?.trim() || undefined;

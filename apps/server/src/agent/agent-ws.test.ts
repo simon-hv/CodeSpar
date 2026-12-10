@@ -12,7 +12,7 @@ import {
 import { buildApp } from '../app.js';
 import { readEvents } from '../sessions/eventLog.js';
 import { CANARY, fakeBackend, writeSessionFixture } from '../sessions/testFixtures.js';
-import { saveSettings } from './settings.js';
+import { saveSettings } from '../settings.js';
 import { executeTool } from '../agent/tools.js';
 import type { AgentProvider, AgentTurnInput, AgentTurnResult } from '../agent/provider.js';
 
@@ -37,7 +37,7 @@ function proposeBehavior(newContent: string) {
 
 function scriptedProvider(): AgentProvider {
   return {
-    id: 'api-key',
+    id: 'anthropic-api',
     async streamTurn(input: AgentTurnInput): Promise<AgentTurnResult> {
       captured.push(input);
       await behavior(input);
@@ -112,9 +112,9 @@ beforeAll(async () => {
   const chatManifest = await readFile(chatProblem, 'utf8');
   await writeFile(chatProblem, chatManifest.replace('runtime:', 'agent:\n  mode: chat\nruntime:'));
   await saveSettings(dataDir, {
-    provider: 'api-key',
+    provider: 'anthropic-api',
     model: 'claude-sonnet-5',
-    apiKey: 'sk-ant-test',
+    anthropicApiKey: 'sk-ant-test',
   });
   app = await buildApp(
     {},
@@ -143,9 +143,9 @@ describe('agent panel over WebSocket', () => {
     captured = [];
     try {
       const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
-      expect(ready.type === 'ready' && ready.provider).toBe('api-key');
+      expect(ready.type === 'ready' && ready.provider).toBe('anthropic-api');
       expect(ready.type === 'ready' && ready.mode).toBe('edit');
-      expect(ready.type === 'ready' && ready.hasApiKey).toBe(true);
+      expect(ready.type === 'ready' && ready.providerReady).toBe(true);
 
       conn.send({
         type: 'prompt',

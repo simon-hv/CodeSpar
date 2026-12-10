@@ -13,6 +13,7 @@ import { DebriefService } from './debrief/service.js';
 import { debriefRoutes } from './debrief/routes.js';
 import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
 import { sessionRoutes } from './sessions/routes.js';
+import { settingsRoutes } from './settingsRoutes.js';
 
 const VERSION = '0.0.0';
 
@@ -37,6 +38,8 @@ export interface AppOptions {
     createProvider?: CoachServiceOptions['createProvider'];
     observer?: CoachServiceOptions['observer'];
   };
+  /** Settings API: mock fetch for the OpenRouter/Anthropic checks (tests). */
+  settings?: { fetch?: typeof fetch };
   /** Problem generator jobs (tests inject a fake pipeline). */
   generatorJobs?: GeneratorJobs;
   /** SPEC §7 debrief tuning (provider/timings). */
@@ -85,6 +88,7 @@ export async function buildApp(opts: FastifyServerOptions = {}, appOpts: AppOpti
     dataDir: manager.dataDir,
     createProvider: appOpts.agent?.createProvider,
   });
+  await app.register(settingsRoutes, { dataDir: manager.dataDir, fetch: appOpts.settings?.fetch });
 
   // SPEC §7 debrief: grades + writes report.json before the session container is stopped.
   const debrief = new DebriefService({
@@ -106,7 +110,7 @@ export async function buildApp(opts: FastifyServerOptions = {}, appOpts: AppOpti
   const generatorJobs =
     appOpts.generatorJobs ??
     new GeneratorJobs({
-      prepare: (req) => prepareFromRequest(req),
+      prepare: (req) => prepareFromRequest(req, undefined, manager.dataDir),
       log: { error: (obj, msg) => app.log.error(obj, msg) },
     });
   app.addHook('onClose', async () => generatorJobs.close());

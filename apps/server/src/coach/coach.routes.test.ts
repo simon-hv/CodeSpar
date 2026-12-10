@@ -9,7 +9,7 @@ import {
 } from '@mock-coding/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
-import { saveSettings } from '../agent/settings.js';
+import { saveSettings } from '../settings.js';
 import { readEvents } from '../sessions/eventLog.js';
 import { fakeBackend } from '../sessions/testFixtures.js';
 import { guardReply } from './guard.js';
@@ -103,7 +103,7 @@ describe('coach (SPEC §7) with a fake provider', () => {
     replies = [];
     prompts = [];
     const provider: CoachProvider = {
-      id: 'api-key',
+      id: 'anthropic-api',
       async stream({ prompt }) {
         prompts.push(prompt);
         const reply = replies.shift();
@@ -352,10 +352,10 @@ describe('coach (SPEC §7) with a fake provider', () => {
 
   it('returns 409 when the configured provider has no API key, and 404/400 elsewhere', async () => {
     const id = await createSession();
-    await saveSettings(dataDir, { provider: 'api-key', model: 'default' });
+    await saveSettings(dataDir, { provider: 'anthropic-api', model: 'default' });
     const blocked = await postCoach(id, 'anything');
     expect(blocked.statusCode).toBe(409);
-    expect(blocked.body).toContain('No coach model configured');
+    expect(blocked.body).toContain('No Anthropic API key configured');
     expect(
       (await readEvents(sessionDir(id))).some((event) => event.type === 'coach_hint_requested'),
     ).toBe(false);

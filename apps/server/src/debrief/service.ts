@@ -8,7 +8,7 @@ import {
   type DebriefReport as DebriefReportType,
   type PublicDebriefReport,
 } from '@mock-coding/shared';
-import { loadSettings } from '../agent/settings.js';
+import { loadSettings, resolveModel, settingsStatus } from '../settings.js';
 import { readBrief } from '../problems/loader.js';
 import {
   buildProcessSnapshot,
@@ -158,10 +158,9 @@ export class DebriefService {
 
     try {
       const settings = await loadSettings(this.dataDir);
-      if (settings.provider === 'api-key' && !settings.apiKey) {
-        throw new Error(
-          'No coach model configured: add an Anthropic API key in Settings or switch to the Claude subscription.',
-        );
+      const status = settingsStatus(settings);
+      if (!status.ready) {
+        throw new Error(`No coach model available: ${status.reason ?? 'check Settings.'}`);
       }
       const ctx: CoachProviderContext = {
         sessionDir,
@@ -208,7 +207,7 @@ export class DebriefService {
       }
       coachInfo = {
         provider: provider.id,
-        model: settings.model,
+        model: resolveModel(settings),
         attempts,
         degraded: output === undefined,
       };

@@ -1,10 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  type AgentServerMessage,
-  type AgentSettings,
-  type OpenFileContext,
-} from '@mock-coding/shared';
+import type { AgentServerMessage, OpenFileContext, Settings } from '@mock-coding/shared';
 import type { ContainerBackend } from '../sessions/backend.js';
 import { dockerBackend } from '../sessions/backend.js';
 import { SessionError, type SessionManager } from '../sessions/manager.js';
@@ -12,7 +8,13 @@ import { readBrief } from '../problems/loader.js';
 import { buildSystemPrompt, buildUserPrompt } from './context.js';
 import { createProvider, type AgentProvider } from './provider.js';
 import { ApprovalHub, type ToolHost } from './tools.js';
-import { loadSettings } from './settings.js';
+import {
+  getCliStatus,
+  loadSettings,
+  redactKeys,
+  resolveModel,
+  settingsStatus,
+} from '../settings.js';
 
 export interface AgentServiceOptions {
   manager: SessionManager;
@@ -20,7 +22,7 @@ export interface AgentServiceOptions {
   backend?: ContainerBackend;
   /** Overrides the provider factory (tests inject a fake). */
   createProvider?: (
-    settings: AgentSettings,
+    settings: Settings,
     ctx: { sessionDir: string; agentCwd: string },
   ) => AgentProvider;
 }
@@ -66,12 +68,14 @@ export class AgentService {
   async ready(sessionId: string): Promise<AgentServerMessage> {
     const runtime = this.manager.agentRuntime(sessionId);
     const settings = await loadSettings(this.opts.dataDir);
+    const status = settingsStatus(settings, await getCliStatus());
     return {
       type: 'ready',
-      provider: settings.provider,
-      model: settings.model,
+      provider: status.provider,
+      model: status.model,
       mode: runtime.mode,
-      hasApiKey: Boolean(settings.apiKey),
+      providerReady: status.ready,
+      ...(status.reason ? { reason: status.reason } : {}),
     };
   }
 
@@ -103,11 +107,12 @@ export class AgentService {
       return false;
     }
     const settings = await loadSettings(this.opts.dataDir);
-    if (settings.provider === 'api-key' && !settings.apiKey) {
+    // Key/model check only: a subscription without CLI login fails with the SDK's own error.
+    const status = settingsStatus(settings);
+    if (!status.ready) {
       this.emit(sessionId, {
         type: 'error',
-        message:
-          'No Anthropic API key configured. Open Settings and add one, or switch to the Claude subscription provider.',
+        message: status.reason ?? 'The configured model is not ready.',
         retryable: false,
       });
       return false;
@@ -155,7 +160,7 @@ export class AgentService {
       const result = await provider.streamTurn({
         prompt: buildUserPrompt({ text, openFile }),
         system: buildSystemPrompt({ brief, mode: runtime.mode }),
-        model: settings.model,
+        model: resolveModel(settings),
         host,
         signal: controller.signal,
       });
@@ -168,7 +173,7 @@ export class AgentService {
         .logEvent(sessionId, { type: 'agent_response', text: fullText })
         .catch(() => undefined);
       if (!aborted) {
-        const message = err instanceof Error ? err.message : String(err);
+        const message = redactKeys(err instanceof Error ? err.message : String(err), settings);
         this.emit(sessionId, {
           type: 'error',
           message: `Agent error: ${message}`,

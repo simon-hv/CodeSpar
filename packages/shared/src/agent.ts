@@ -1,59 +1,15 @@
 import { z } from 'zod';
 
-/**
- * SPEC §6 — the candidate's agent panel. Everything the browser receives is free of secrets:
- * settings are returned masked (or without the key at all), and this module never carries the
- * raw key into a client payload.
- */
+import { LlmProviderKind } from './settings.js';
 
-export const AgentProviderId = z.enum(['api-key', 'subscription']);
-export type AgentProviderId = z.infer<typeof AgentProviderId>;
+/**
+ * SPEC §6 — the candidate's agent panel. Nothing here carries a secret: provider settings
+ * (shared with the coach, debrief and generator) live in settings.ts and the browser only
+ * gets the readiness flag below.
+ */
 
 export const AgentPanelMode = z.enum(['chat', 'edit']);
 export type AgentPanelMode = z.infer<typeof AgentPanelMode>;
-
-/** Settings file contents (server-side only, `data/settings.json` mode 600). */
-export const AgentSettings = z.strictObject({
-  provider: AgentProviderId,
-  model: z.string().min(1).max(200),
-  /** Present only in the stored file / server calls. Never serialized to the browser. */
-  apiKey: z.string().max(20000).optional(),
-});
-export type AgentSettings = z.infer<typeof AgentSettings>;
-
-/** What `GET /api/settings` returns: no key, only a mask and a flag. */
-export const AgentSettingsView = z.strictObject({
-  provider: AgentProviderId,
-  model: z.string(),
-  hasApiKey: z.boolean(),
-  apiKeyMasked: z.string().optional(),
-  /** Whether the `claude` CLI is installed and logged in (subscription provider). */
-  cliAvailable: z.boolean(),
-});
-export type AgentSettingsView = z.infer<typeof AgentSettingsView>;
-
-export const AgentSettingsUpdate = z.strictObject({
-  provider: AgentProviderId,
-  model: z.string().min(1).max(200),
-  /** Omit/empty to keep the stored key; a non-empty value replaces it. */
-  apiKey: z.string().max(20000).optional(),
-});
-export type AgentSettingsUpdate = z.infer<typeof AgentSettingsUpdate>;
-
-export const AgentSettingsTestResult = z.strictObject({
-  ok: z.boolean(),
-  message: z.string(),
-});
-export type AgentSettingsTestResult = z.infer<typeof AgentSettingsTestResult>;
-
-/** Body for `POST /api/settings/test`: a candidate configuration, not persisted. */
-export const AgentSettingsTestRequest = z.strictObject({
-  provider: AgentProviderId.optional(),
-  model: z.string().min(1).max(200).optional(),
-  /** When omitted/empty, the stored key is used. Never returned. */
-  apiKey: z.string().max(20000).optional(),
-});
-export type AgentSettingsTestRequest = z.infer<typeof AgentSettingsTestRequest>;
 
 // ---------------------------------------------------------------- WebSocket: /ws/sessions/:id/agent
 
@@ -83,10 +39,12 @@ export type AgentClientMessage = z.infer<typeof AgentClientMessage>;
 export const AgentServerMessage = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('ready'),
-    provider: AgentProviderId,
+    provider: LlmProviderKind,
     model: z.string(),
     mode: AgentPanelMode,
-    hasApiKey: z.boolean(),
+    /** Same check as `GET /api/settings/status`: false → prompts are refused. */
+    providerReady: z.boolean(),
+    reason: z.string().optional(),
   }),
   z.strictObject({ type: z.literal('text'), delta: z.string() }),
   z.strictObject({

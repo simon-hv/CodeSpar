@@ -1,5 +1,7 @@
-import type { AgentProviderId, AgentSettings } from '@mock-coding/shared';
+import type { LlmProviderKind, Settings } from '@mock-coding/shared';
+import { resolveModel } from '../settings.js';
 import { createApiKeyProvider } from './api-key.js';
+import { createOpenRouterAgentProvider } from './openrouter.js';
 import { createSubscriptionProvider } from './subscription.js';
 import type { ToolHost } from './tools.js';
 
@@ -22,7 +24,7 @@ export interface AgentTurnResult {
 }
 
 export interface AgentProvider {
-  readonly id: AgentProviderId;
+  readonly id: LlmProviderKind;
   streamTurn(input: AgentTurnInput): Promise<AgentTurnResult>;
 }
 
@@ -33,24 +35,32 @@ export interface ProviderContext {
   agentCwd: string;
 }
 
-export const DEFAULT_API_MODEL = 'claude-sonnet-5';
-
-export function resolveApiModel(model: string): string {
-  return model === 'default' ? DEFAULT_API_MODEL : model;
-}
-
-export function resolveSubscriptionModel(model: string): string | undefined {
+/** `default` → undefined so the `claude` CLI picks its own default. */
+export function subscriptionModel(settings: Settings): string | undefined {
+  const model = resolveModel(settings);
   return model === 'default' ? undefined : model;
 }
 
-export function createProvider(settings: AgentSettings, ctx: ProviderContext): AgentProvider {
-  if (settings.provider === 'api-key') {
-    if (!settings.apiKey) throw new Error('No Anthropic API key configured (open Settings)');
-    return createApiKeyProvider(settings.apiKey, resolveApiModel(settings.model));
+export function createProvider(settings: Settings, ctx: ProviderContext): AgentProvider {
+  switch (settings.provider) {
+    case 'anthropic-api':
+      if (!settings.anthropicApiKey) {
+        throw new Error('No Anthropic API key configured. Add one in Settings.');
+      }
+      return createApiKeyProvider(settings.anthropicApiKey, resolveModel(settings));
+    case 'openrouter':
+      if (!settings.openrouterApiKey) {
+        throw new Error('No OpenRouter API key configured. Add one in Settings.');
+      }
+      return createOpenRouterAgentProvider({
+        apiKey: settings.openrouterApiKey,
+        model: resolveModel(settings),
+      });
+    case 'claude-subscription':
+      return createSubscriptionProvider({
+        model: subscriptionModel(settings),
+        sessionDir: ctx.sessionDir,
+        cwd: ctx.agentCwd,
+      });
   }
-  return createSubscriptionProvider({
-    model: resolveSubscriptionModel(settings.model),
-    sessionDir: ctx.sessionDir,
-    cwd: ctx.agentCwd,
-  });
 }

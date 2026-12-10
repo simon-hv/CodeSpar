@@ -1,16 +1,8 @@
-import {
-  AgentClientMessage,
-  type AgentSettings,
-  AgentSettingsTestRequest,
-  AgentSettingsUpdate,
-  type AgentServerMessage,
-} from '@mock-coding/shared';
+import { AgentClientMessage, type AgentServerMessage } from '@mock-coding/shared';
 import type { FastifyInstance } from 'fastify';
 import { SessionError, type SessionManager } from '../sessions/manager.js';
 import { allowedOriginHosts, isAllowedOrigin } from '../sessions/origin.js';
 import { AgentService, type AgentServiceOptions } from './service.js';
-import { getCliStatus, loadSettings, saveSettings, settingsView } from './settings.js';
-import { testAgentConnection } from './testConnection.js';
 
 export interface AgentRoutesOptions {
   manager: SessionManager;
@@ -23,9 +15,7 @@ export interface AgentRoutesOptions {
 }
 
 /**
- * SPEC §6 HTTP + WebSocket surface:
- *  - `/api/settings` reads/writes `data/settings.json` (never returns the key, only a mask).
- *  - `/api/settings/test` verifies the configured provider without logging anything.
+ * SPEC §6 WebSocket surface (settings live in settingsRoutes.ts):
  *  - `/ws/sessions/:id/agent` streams chat/tool/proposal events and accepts approvals.
  *
  * The origin hook matches the session routes: only the web app (same origin or the lab host)
@@ -43,51 +33,6 @@ export async function agentRoutes(app: FastifyInstance, opts: AgentRoutesOptions
     if (!isAllowedOrigin(req.headers.origin, originHosts)) {
       return reply.code(403).send({ error: 'origin not allowed' });
     }
-  });
-
-  // ---------------------------------------------------------------- settings
-
-  app.get('/api/settings', async () =>
-    settingsView(await loadSettings(opts.dataDir), await getCliStatus()),
-  );
-
-  app.put('/api/settings', async (req, reply) => {
-    const body = AgentSettingsUpdate.safeParse(req.body);
-    if (!body.success) return reply.code(400).send({ error: 'invalid body' });
-    const current = await loadSettings(opts.dataDir);
-    const next: AgentSettings = {
-      provider: body.data.provider,
-      model: body.data.model,
-      // undefined = keep the stored key; "" = remove it; a value = replace it.
-      ...(body.data.apiKey === undefined
-        ? current.apiKey
-          ? { apiKey: current.apiKey }
-          : {}
-        : body.data.apiKey
-          ? { apiKey: body.data.apiKey }
-          : {}),
-    };
-    await saveSettings(opts.dataDir, next);
-    return settingsView(next, await getCliStatus(true));
-  });
-
-  app.post('/api/settings/test', async (req, reply) => {
-    const body = AgentSettingsTestRequest.safeParse(req.body ?? {});
-    if (!body.success) return reply.code(400).send({ error: 'invalid body' });
-    const current = await loadSettings(opts.dataDir);
-    const candidate: AgentSettings = {
-      provider: body.data.provider ?? current.provider,
-      model: body.data.model ?? current.model,
-      // An explicit empty string means "no key" for the test; otherwise keep the stored key.
-      ...(body.data.apiKey
-        ? { apiKey: body.data.apiKey }
-        : body.data.apiKey === ''
-          ? {}
-          : current.apiKey
-            ? { apiKey: current.apiKey }
-            : {}),
-    };
-    return testAgentConnection(candidate);
   });
 
   // ---------------------------------------------------------------- agent WebSocket
