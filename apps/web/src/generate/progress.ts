@@ -99,7 +99,14 @@ function logLine(e: GenerateEvent): LogLine {
         at: e.at,
         tag: 'research',
         tone: 'ok',
-        text: `${e.profile.company}: ${e.profile.summary}`,
+        text: [
+          `${e.profile.company} profile`,
+          `${e.profile.entities.length} business entities`,
+          e.profile.stack.length ? `stack: ${e.profile.stack.slice(0, 6).join(', ')}` : '',
+          `${e.profile.sources.length} sources`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
       };
     case 'validation': {
       const passed = e.checks.filter((c) => c.ok).length;
@@ -156,11 +163,16 @@ function applyEvent(state: ProgressState, e: GenerateEvent): ProgressState {
 
 export function reduceProgress(state: ProgressState, e: GenerateEvent): ProgressState {
   const next = applyEvent(state, e);
+  // A second `offer` event only refines the mini-domain (after the company research).
+  const line =
+    e.type === 'offer' && state.offer
+      ? { at: e.at, tag: 'parse', tone: 'ok' as const, text: `mini-domain: ${e.offer.domain}` }
+      : logLine(e);
   return {
     ...next,
     startedAt: state.startedAt ?? e.at,
     lastAt: e.at,
-    log: [...state.log, logLine(e)],
+    log: [...state.log, line],
   };
 }
 

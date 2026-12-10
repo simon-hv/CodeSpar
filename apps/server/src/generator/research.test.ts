@@ -5,7 +5,7 @@ import { GenerateEvent } from '@mock-coding/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fetchPage, FetchPageError, type FetchedPage, type Transport } from '../net/fetcher.js';
 import type { ValidationReport } from '../problems/validate.js';
-import { CompanyResearch } from './design.js';
+import { clip, CompanyResearch } from './design.js';
 import { generateProblem, type GenerateEventInput } from './pipeline.js';
 import {
   baseDomain,
@@ -117,6 +117,18 @@ describe('company research helpers', () => {
       'https://www.acmepay.com/product/invoicing',
     ]);
     expect(links.join(' ')).not.toMatch(/evil|login|privacy|pdf/);
+  });
+});
+
+describe('clip', () => {
+  it('cuts at a sentence, else a word boundary, with an ellipsis', () => {
+    expect(clip('Short.', 50)).toBe('Short.');
+    expect(clip('A first full sentence here. Then many more words follow', 40)).toBe(
+      'A first full sentence here.',
+    );
+    expect(clip('Present in 8 countries (France, Germany, Italy, Spain, Austria)', 40)).toBe(
+      'Present in 8 countries (France…',
+    );
   });
 });
 
@@ -262,8 +274,9 @@ describe('gatherCompanySources (mocked fetch)', () => {
       website: 'https://www.acmepay.com',
       errors: [],
     });
-    expect(profile.summary).toHaveLength(600);
-    expect(profile.entities).toHaveLength(12);
+    expect(profile.summary.length).toBeLessThanOrEqual(700);
+    expect(profile.summary.endsWith('…')).toBe(true);
+    expect(profile.entities).toHaveLength(15);
     expect(profile.interviewFormat).toBe('unknown');
     expect(profile.sources).toEqual(['https://www.acmepay.com/']);
   });

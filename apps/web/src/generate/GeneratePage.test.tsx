@@ -81,10 +81,23 @@ describe('reduceProgress', () => {
       message: '2 pages read · acmepay.com',
     });
     expect(s.company).toEqual(PROFILE);
+    const offer = {
+      company: 'Acme Pay',
+      product: 'Invoicing',
+      stack: [],
+      seniority: 'mid',
+      domain: 'Invoice reminders',
+      language: 'typescript' as const,
+    };
+    s = reduceProgress(s, { type: 'offer', at, offer });
+    s = reduceProgress(s, { type: 'offer', at, offer: { ...offer, domain: 'Dunning schedules' } });
+    expect(s.offer?.domain).toBe('Dunning schedules');
     expect(s.log.map((l) => l.text)).toEqual([
       'Researching Acme Pay…',
-      'Acme Pay: Invoices and payment links for SMBs.',
+      'Acme Pay profile · 2 business entities · stack: TypeScript, Kafka · 2 sources',
       'Research the company · 2 pages read · acmepay.com',
+      'Acme Pay, Invoicing · stack:  · seniority: mid',
+      'mini-domain: Dunning schedules',
     ]);
   });
 });

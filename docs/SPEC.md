@@ -186,6 +186,28 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   company's business → generate the package (workspace, brief, tests, hidden tests,
   solution.patch, bugs with hint ladders, notes) → run `validate` in Docker and iterate until
   valid (max N rounds) → save to `data/problems/<slug>/`.
+- **Company research** (step `research`, `apps/server/src/generator/research.ts`), between the
+  offer analysis and the design: reads public pages so the mini-domain mirrors the company's
+  real business.
+  - sources: a keyless web search (DuckDuckGo lite: result titles + snippets for
+    "<company> <product>" and "<company> engineering blog tech stack"; no API key, no
+    settings), the company homepage (analysis `website`, a non-job-board URL in the offer, the
+    offer URL when it is on the company's own domain, else the search result whose domain
+    matches the company name), then the best same-site links from it (engineering / about /
+    product / customers / careers; legal, login and files skipped).
+  - bounded: max 7 fetches (searches included), 8 s per fetch transport, 2 MB per page, 60 s
+    for the whole step, 5 000 chars per page and 20 000 in total. Every fetch goes through
+    `fetchPage` (SSRF guard, re-validated redirects).
+  - the page text goes to the model as untrusted data ("Build a company profile") → summary,
+    business entities, stack, engineering hints, scale, known interview format, domain ideas
+    and a chosen domain (each field length-capped). The public part is the `company` event
+    (`CompanyProfile` in `packages/shared`); the design prompt gets it as `<company_profile>`
+    and the chosen domain replaces the offer analysis' domain (second `offer` event).
+  - never fatal: unknown company, no page fetched, invalid summary or any error → step `done`
+    with "…, using the offer only" and the design runs on the offer alone. A cancel still
+    aborts. Fetched sources are kept in the run folder (`research.json`).
+  - UI: "Researching <company>…" in the output, then a "Company profile" panel (summary,
+    entities, stack, engineering, scale, interview format, source links) in the job view.
 - Exposed as a CLI (`pnpm generate --offer <url|file>`) and a UI form (job runs on the server,
   progress streamed). Generation never shows the bugs to the user in the UI.
 - **Brief structure** (`apps/server/src/generator/brief.ts`, prompt in `prompts.ts` docsPrompt):
@@ -203,7 +225,7 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
 - Calibration against real AI-assisted interview formats (sources, seniority × duration
   table, brief template, planned generator changes): `docs/RESEARCH-real-interviews.md`.
 - Offer URLs are fetched by the shared page fetcher (`apps/server/src/net/fetcher.ts`,
-  `fetchPage`; reuse it for any other outbound page fetch, e.g. company research):
+  `fetchPage`; also used by the company research):
   - transports in order: **impersonated Safari** (`impit`, Rust/napi with prebuilt arm64
     binaries, profile `ios18`: real Safari TLS + HTTP/2 fingerprint) → plain Node http(s) with
     desktop Safari headers. The next transport is tried on error, bot-protection page

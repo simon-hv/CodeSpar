@@ -18,14 +18,25 @@ export const OfferAnalysis = z.object({
 });
 export type OfferAnalysis = z.infer<typeof OfferAnalysis>;
 
-const text = (max: number) => z.string().transform((s) => s.trim().slice(0, max));
+/** Caps `s` at `max` chars, cutting at a sentence or word boundary with an ellipsis. */
+export function clip(s: string, max: number): string {
+  const t = s.trim().replace(/\s+/g, ' ');
+  if (t.length <= max) return t;
+  const head = t.slice(0, max - 1);
+  const sentence = head.lastIndexOf('. ');
+  if (sentence >= max * 0.6) return head.slice(0, sentence + 1);
+  const space = head.lastIndexOf(' ');
+  return `${(space >= max * 0.6 ? head.slice(0, space) : head).replace(/[\s,;:(–-]+$/, '')}…`;
+}
+
+const text = (max: number) => z.string().transform((s) => clip(s, max));
 const list = (n: number, max: number) =>
   z
     .array(z.string())
     .default([])
     .transform((a) =>
       a
-        .map((s) => s.trim().slice(0, max))
+        .map((s) => clip(s, max))
         .filter(Boolean)
         .slice(0, n),
     );
@@ -35,12 +46,12 @@ const list = (n: number, max: number) =>
  * field is length-capped; the public part becomes the `company` event.
  */
 export const CompanyResearch = z.object({
-  summary: text(600).pipe(z.string().min(1)),
-  entities: list(12, 60),
+  summary: text(700).pipe(z.string().min(1)),
+  entities: list(15, 60),
   stack: list(15, 40),
-  engineering: list(6, 200),
-  scale: text(200).default('unknown'),
-  interview_format: text(200).default('unknown'),
+  engineering: list(6, 240),
+  scale: text(240).default('unknown'),
+  interview_format: text(240).default('unknown'),
   domain_ideas: z
     .array(z.object({ name: text(120), description: text(300) }))
     .default([])
