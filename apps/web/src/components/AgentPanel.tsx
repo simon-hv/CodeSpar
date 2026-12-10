@@ -1,7 +1,7 @@
 import { DiffEditor } from '@monaco-editor/react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { AgentServerMessage, LlmProviderKind } from '@mock-coding/shared';
+import type { AgentAutoAccept, AgentServerMessage, LlmProviderKind } from '@mock-coding/shared';
 import { useProviderStatus } from '../lib/providers';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { languageForPath } from '../lib/language';
@@ -33,6 +33,10 @@ interface ProposalItem {
   decision?: 'approved' | 'rejected';
   decisionMs?: number;
   timedOut?: boolean;
+  /** Applied/run by the auto-accept toggle, without the candidate's review. */
+  autoAccepted?: boolean;
+  /** Revert of an applied diff: in flight, done, or refused (with the server's reason). */
+  revert?: { state: 'pending' } | { state: 'done' } | { state: 'failed'; message: string };
 }
 
 type Item =
@@ -74,6 +78,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
     model: string;
     mode: Mode;
     maxMode: Mode;
+    autoAccept: AgentAutoAccept;
     providerReady: boolean;
     reason?: string;
   } | null>(null);
@@ -96,12 +101,30 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
           model: msg.model,
           mode: msg.mode,
           maxMode: msg.maxMode,
+          autoAccept: msg.autoAccept,
           providerReady: msg.providerReady,
           ...(msg.reason ? { reason: msg.reason } : {}),
         });
         break;
       case 'mode':
         setReady((prev) => (prev ? { ...prev, mode: msg.mode, maxMode: msg.maxMode } : prev));
+        break;
+      case 'auto_accept':
+        setReady((prev) => (prev ? { ...prev, autoAccept: msg.autoAccept } : prev));
+        break;
+      case 'reverted':
+        setItems((prev) =>
+          prev.map((item) =>
+            item.kind === 'proposal' && item.proposalId === msg.proposalId
+              ? {
+                  ...item,
+                  revert: msg.ok
+                    ? { state: 'done' }
+                    : { state: 'failed', message: msg.message ?? 'Revert failed.' },
+                }
+              : item,
+          ),
+        );
         break;
       case 'text': {
         const id = assistantId.current;
@@ -198,6 +221,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
             command: msg.command,
             oldContent: msg.oldContent,
             newContent: msg.newContent,
+            ...(msg.autoAccepted ? { autoAccepted: true } : {}),
           },
         ]);
         break;
@@ -256,6 +280,20 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
     [send],
   );
 
+  const revert = useCallback(
+    (proposalId: string) => {
+      setItems((prev) =>
+        prev.map((item) =>
+          item.kind === 'proposal' && item.proposalId === proposalId
+            ? { ...item, revert: { state: 'pending' } }
+            : item,
+        ),
+      );
+      send({ type: 'revert', proposalId });
+    },
+    [send],
+  );
+
   const disabled = !live || !connected || !ready || notReady || busy;
 
   return (
@@ -281,6 +319,14 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
           Settings
         </button>
       </div>
+      {ready?.maxMode === 'edit' && (
+        <AutoAcceptToggles
+          value={ready.autoAccept}
+          disabled={!live || !connected}
+          inactive={ready.mode !== 'edit'}
+          onChange={(patch) => send({ type: 'set_auto_accept', ...patch })}
+        />
+      )}
 
       <div className="flex-1 space-y-2 overflow-auto p-2">
         {items.length === 0 && (
@@ -299,6 +345,14 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
               <>
                 <b>Agent</b> mode: the agent can propose diffs (you accept/reject) and run commands
                 (you approve). Switch to <b>Ask</b> for read-only questions.
+                {(ready?.autoAccept.edits || ready?.autoAccept.commands) && (
+                  <div className="mt-1 text-amber-400">
+                    Auto-accept is on: {ready.autoAccept.edits ? 'edits are applied' : ''}
+                    {ready.autoAccept.edits && ready.autoAccept.commands ? ' and ' : ''}
+                    {ready.autoAccept.commands ? 'commands run' : ''} without asking (the coach
+                    notes it).
+                  </div>
+                )}
               </>
             )}
             {notReady && (
@@ -342,6 +396,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
                   key={item.id}
                   item={item}
                   onDecide={(proposalId, decision) => decide(proposalId, decision)}
+                  onRevert={live && connected ? revert : undefined}
                 />
               );
             case 'error':
@@ -478,6 +533,57 @@ function ModeToggle({
   );
 }
 
+/**
+ * Auto-accept switches (Agent mode only, off by default, held by the server per session).
+ * Edits are still shown as a diff with Revert; the coach/debrief see that they skipped review.
+ */
+function AutoAcceptToggles({
+  value,
+  disabled,
+  inactive,
+  onChange,
+}: {
+  value: AgentAutoAccept;
+  disabled: boolean;
+  /** Ask mode: the switches keep their value but have no effect. */
+  inactive: boolean;
+  onChange: (patch: Partial<AgentAutoAccept>) => void;
+}) {
+  const box = (key: keyof AgentAutoAccept, label: string, hint: string) => (
+    <label
+      className={`flex items-center gap-1 ${disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer'}`}
+      title={inactive ? `${hint} (only applies in Agent mode)` : hint}
+    >
+      <input
+        type="checkbox"
+        className="h-3 w-3 accent-amber-500"
+        checked={value[key]}
+        disabled={disabled}
+        onChange={(e) => onChange({ [key]: e.target.checked })}
+      />
+      <span className={value[key] ? 'text-amber-300' : ''}>{label}</span>
+    </label>
+  );
+  return (
+    <div
+      className={`flex shrink-0 items-center gap-3 border-b border-ide-border px-2 py-1 text-[10px] text-ide-muted ${
+        inactive ? 'opacity-60' : ''
+      }`}
+    >
+      {box(
+        'edits',
+        'Auto-accept edits',
+        'Apply the agent’s edits immediately (shown as a diff with Revert). The coach notes unreviewed edits.',
+      )}
+      {box(
+        'commands',
+        'Auto-run commands',
+        'Run the agent’s commands in the container without asking. The coach notes unapproved commands.',
+      )}
+    </div>
+  );
+}
+
 function ToolCard({ item }: { item: ToolItem }) {
   const [open, setOpen] = useState(item.state !== 'done');
   const status =
@@ -534,9 +640,12 @@ function ToolCard({ item }: { item: ToolItem }) {
 function ProposalCard({
   item,
   onDecide,
+  onRevert,
 }: {
   item: ProposalItem;
   onDecide: (proposalId: string, decision: 'approved' | 'rejected') => void;
+  /** Undefined while disconnected/ended: Revert is disabled. */
+  onRevert?: (proposalId: string) => void;
 }) {
   const [localDecision, setLocalDecision] = useState<{
     id: string;
@@ -552,13 +661,33 @@ function ProposalCard({
     onDecide(item.proposalId, next);
   };
 
-  const label = item.proposalType === 'diff' ? 'Diff proposed' : 'Command proposed';
+  const label =
+    item.proposalType === 'diff'
+      ? item.autoAccepted
+        ? 'Diff auto-applied'
+        : 'Diff proposed'
+      : item.autoAccepted
+        ? 'Command auto-run'
+        : 'Command proposed';
   const decisionLabel =
-    decision === 'pending'
-      ? item.timedOut
-        ? 'waiting (timed out)'
-        : 'waiting for your decision'
-      : `${decision === 'approved' ? 'accepted' : 'rejected'}${item.decisionMs !== undefined ? ` in ${item.decisionMs} ms` : ''}`;
+    item.revert?.state === 'done'
+      ? 'reverted'
+      : item.autoAccepted
+        ? decision === 'approved'
+          ? 'auto-accepted — review it'
+          : decision === 'rejected'
+            ? 'failed to apply'
+            : 'applying…'
+        : decision === 'pending'
+          ? item.timedOut
+            ? 'waiting (timed out)'
+            : 'waiting for your decision'
+          : `${decision === 'approved' ? 'accepted' : 'rejected'}${item.decisionMs !== undefined ? ` in ${item.decisionMs} ms` : ''}`;
+  const canRevert =
+    item.proposalType === 'diff' &&
+    decision === 'approved' &&
+    item.revert?.state !== 'done' &&
+    item.revert?.state !== 'pending';
 
   return (
     <div className="overflow-hidden rounded border border-ide-accent/60 bg-ide-bg/70">
@@ -588,25 +717,52 @@ function ProposalCard({
               }}
             />
           </div>
-          <div className="flex items-center gap-2 border-t border-ide-border px-2 py-1.5">
-            <button
-              type="button"
-              className="rounded bg-emerald-700 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
-              disabled={decision !== 'pending'}
-              onClick={() => decide('approved')}
-            >
-              Accept
-            </button>
-            <button
-              type="button"
-              className="rounded border border-ide-border px-2 py-0.5 text-[11px] hover:bg-ide-panel disabled:cursor-not-allowed disabled:opacity-40"
-              disabled={decision !== 'pending'}
-              onClick={() => decide('rejected')}
-            >
-              Reject
-            </button>
+          <div className="flex flex-wrap items-center gap-2 border-t border-ide-border px-2 py-1.5">
+            {!item.autoAccepted && (
+              <>
+                <button
+                  type="button"
+                  className="rounded bg-emerald-700 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={decision !== 'pending'}
+                  onClick={() => decide('approved')}
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  className="rounded border border-ide-border px-2 py-0.5 text-[11px] hover:bg-ide-panel disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={decision !== 'pending'}
+                  onClick={() => decide('rejected')}
+                >
+                  Reject
+                </button>
+              </>
+            )}
+            {(item.autoAccepted || decision === 'approved') && (
+              <button
+                type="button"
+                className="rounded border border-amber-700 px-2 py-0.5 text-[11px] text-amber-200 hover:bg-amber-950/40 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={!canRevert || !onRevert}
+                title="Restore the file as it was before this edit (only if it has not changed since)"
+                onClick={() => onRevert?.(item.proposalId)}
+              >
+                {item.revert?.state === 'pending'
+                  ? 'Reverting…'
+                  : item.revert?.state === 'done'
+                    ? 'Reverted'
+                    : 'Revert'}
+              </button>
+            )}
             <span className="text-[10px] text-ide-muted">
-              Accept writes the file; Reject leaves it untouched.
+              {item.revert?.state === 'failed' ? (
+                <span className="text-red-400">{item.revert.message}</span>
+              ) : item.autoAccepted ? (
+                'Applied without asking (auto-accept). Revert restores the previous content.'
+              ) : decision === 'approved' ? (
+                'Applied. Revert restores the previous content.'
+              ) : (
+                'Accept writes the file; Reject leaves it untouched.'
+              )}
             </span>
           </div>
         </>
@@ -615,27 +771,33 @@ function ProposalCard({
           <pre className="max-h-40 overflow-auto border-t border-ide-border px-2 py-1.5 font-mono text-[11px] text-ide-text">
             {item.command}
           </pre>
-          <div className="flex items-center gap-2 border-t border-ide-border px-2 py-1.5">
-            <button
-              type="button"
-              className="rounded bg-emerald-700 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
-              disabled={decision !== 'pending'}
-              onClick={() => decide('approved')}
-            >
-              Approve
-            </button>
-            <button
-              type="button"
-              className="rounded border border-ide-border px-2 py-0.5 text-[11px] hover:bg-ide-panel disabled:cursor-not-allowed disabled:opacity-40"
-              disabled={decision !== 'pending'}
-              onClick={() => decide('rejected')}
-            >
-              Reject
-            </button>
-            <span className="text-[10px] text-ide-muted">
-              The command runs inside the session container.
-            </span>
-          </div>
+          {item.autoAccepted ? (
+            <div className="border-t border-ide-border px-2 py-1.5 text-[10px] text-ide-muted">
+              Run without asking (auto-run commands is on).
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 border-t border-ide-border px-2 py-1.5">
+              <button
+                type="button"
+                className="rounded bg-emerald-700 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={decision !== 'pending'}
+                onClick={() => decide('approved')}
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                className="rounded border border-ide-border px-2 py-0.5 text-[11px] hover:bg-ide-panel disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={decision !== 'pending'}
+                onClick={() => decide('rejected')}
+              >
+                Reject
+              </button>
+              <span className="text-[10px] text-ide-muted">
+                The command runs inside the session container.
+              </span>
+            </div>
+          )}
         </>
       )}
     </div>

@@ -2,7 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import type { AgentPanelMode, AgentServerMessage, SessionEventBody } from '@mock-coding/shared';
+import type {
+  AgentAutoAccept,
+  AgentPanelMode,
+  AgentServerMessage,
+  SessionEventBody,
+} from '@mock-coding/shared';
 import {
   IGNORED_DIRS,
   MAX_FILE_BYTES,
@@ -113,6 +118,18 @@ export interface ToolHost {
   /** True while an end/debrief seals the workspace (hidden tests are being graded). */
   isSealed?: () => boolean;
   approvals: ApprovalHub;
+  /** Current auto-accept toggles, read at each proposal (absent = both off). */
+  autoAccept?: () => AgentAutoAccept;
+  /** An agent edit was written: remember it so the candidate can Revert it later. */
+  onEditApplied?: (edit: AppliedEdit) => void;
+}
+
+export interface AppliedEdit {
+  proposalId: string;
+  path: string;
+  /** null = the agent created the file. */
+  oldContent: string | null;
+  newContent: string;
 }
 
 export class ToolFailure extends Error {
@@ -360,6 +377,46 @@ async function proposeEdit(
   const { diff } = fileDiff(rel, oldContent, next);
   const proposalId = randomBytes(12).toString('hex');
   await host.logEvent({ type: 'diff_proposed', proposalId, path: rel, diff });
+
+  if (host.autoAccept?.().edits) {
+    // Auto-accept: apply now, still show the diff (with Revert) and log it as `auto`.
+    host.emit({
+      type: 'proposal',
+      proposalId,
+      kind: 'diff',
+      path: rel,
+      diff,
+      oldContent: oldContent ?? '',
+      newContent: next,
+      autoAccepted: true,
+    });
+    try {
+      const res = await host.writeFile(rel, next);
+      host.onEditApplied?.({ proposalId, path: rel, oldContent, newContent: next });
+      host.emit({
+        type: 'approval_resolved',
+        proposalId,
+        decision: 'approved',
+        decisionMs: 0,
+        autoAccepted: true,
+      });
+      await host.logEvent({
+        type: 'diff_decided',
+        proposalId,
+        decision: 'accepted',
+        decisionMs: 0,
+        auto: true,
+      });
+      return {
+        text: `Edit applied to ${rel} (${res.size} bytes) — auto-accepted: the candidate has not reviewed it yet and may revert it.`,
+        isError: false,
+      };
+    } catch (err) {
+      host.emit({ type: 'approval_resolved', proposalId, decision: 'rejected', decisionMs: 0 });
+      return { text: `Applying the edit to ${rel} failed: ${message(err)}`, isError: true };
+    }
+  }
+
   const decision = await host.approvals.request({
     proposalId,
     emitProposal: () =>
@@ -394,6 +451,7 @@ async function proposeEdit(
   }
   try {
     const res = await host.writeFile(rel, next);
+    host.onEditApplied?.({ proposalId, path: rel, oldContent, newContent: next });
     return { text: `Edit applied to ${rel} (${res.size} bytes).`, isError: false };
   } catch (err) {
     return {
@@ -416,23 +474,39 @@ async function runCommand(
   }
   const proposalId = randomBytes(12).toString('hex');
   await host.logEvent({ type: 'command_proposed', proposalId, command: args.command });
-  const decision = await host.approvals.request({
-    proposalId,
-    emitProposal: () =>
-      host.emit({ type: 'proposal', proposalId, kind: 'command', command: args.command }),
-  });
+  const auto = host.autoAccept?.().commands === true;
+  let decision: ApprovalDecision;
+  if (auto) {
+    // Auto-run: shown in the chat (and logged as `auto`), no approval round-trip.
+    host.emit({
+      type: 'proposal',
+      proposalId,
+      kind: 'command',
+      command: args.command,
+      autoAccepted: true,
+    });
+    decision = { decision: 'approved', decisionMs: 0, timedOut: false };
+  } else {
+    decision = await host.approvals.request({
+      proposalId,
+      emitProposal: () =>
+        host.emit({ type: 'proposal', proposalId, kind: 'command', command: args.command }),
+    });
+  }
   host.emit({
     type: 'approval_resolved',
     proposalId,
     decision: decision.decision,
     decisionMs: decision.decisionMs,
     timedOut: decision.timedOut,
+    ...(auto ? { autoAccepted: true } : {}),
   });
   await host.logEvent({
     type: 'command_decided',
     proposalId,
     decision: decision.decision,
     decisionMs: decision.decisionMs,
+    ...(auto ? { auto: true } : {}),
   });
   if (decision.decision === 'rejected') {
     return {

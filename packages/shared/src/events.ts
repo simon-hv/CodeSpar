@@ -92,9 +92,13 @@ export const SessionEventBody = z.discriminatedUnion('type', [
     type: z.literal('diff_decided'),
     proposalId: text,
     decision: z.enum(['accepted', 'rejected']),
-    /** Time between the proposal being shown and the decision. */
+    /** Time between the proposal being shown and the decision (0 when `auto`). */
     decisionMs: z.number().int(),
+    /** Applied by the auto-accept toggle, without the candidate reviewing it first. */
+    auto: z.boolean().optional(),
   }),
+  /** The candidate clicked Revert on an applied agent edit (the file is restored). */
+  z.object({ type: z.literal('diff_reverted'), proposalId: text, path: text }),
   z.object({
     type: z.literal('command_proposed'),
     proposalId: text,
@@ -105,6 +109,14 @@ export const SessionEventBody = z.discriminatedUnion('type', [
     proposalId: text,
     decision: z.enum(['approved', 'rejected']),
     decisionMs: z.number().int(),
+    /** Run by the auto-run toggle, without the candidate approving it. */
+    auto: z.boolean().optional(),
+  }),
+  /** The candidate flipped the auto-accept toggles (state after the change). */
+  z.object({
+    type: z.literal('agent_auto_accept_changed'),
+    edits: z.boolean(),
+    commands: z.boolean(),
   }),
 
   // ---- coach (SPEC §7) ----

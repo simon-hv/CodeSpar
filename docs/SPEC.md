@@ -120,7 +120,8 @@ Rules:
 Every meaningful action is appended to `data/sessions/<id>/events.jsonl` with a timestamp:
 file opened/saved (with diff), terminal command typed (input line) and its exit/output tail,
 Run/Test clicks with result, agent prompt, agent response, agent tool calls, diff
-proposed/accepted/rejected (+ time spent before deciding), coach hint requested/given, brief
+proposed/accepted/rejected (+ time spent before deciding; auto-accepted ones flagged) and
+reverted, auto-accept toggles, coach hint requested/given, brief
 opened, session start/end. Schema in `packages/shared`. This log is the coach's only input.
 
 ## 6. Agent panel (the candidate's assistant)
@@ -168,6 +169,27 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
 - Tools (every provider): `list_files`, `read_file`, `grep`, and in Agent mode
   `propose_edit` (shown as a diff, the candidate accepts/rejects) and `run_command`
   (candidate approves; runs in the container; output returned).
+- Auto-accept — two checkboxes under the panel header (Agent-capable problems only; both
+  **off** by default; they only act in Agent mode):
+  - **Auto-accept edits**: a `propose_edit` is written at once, still shown as a diff card
+    ("Diff auto-applied") with **Revert**. The tool result tells the model the candidate has
+    not reviewed it yet.
+  - **Auto-run commands**: a `run_command` runs without the Approve step (shown as "Command
+    auto-run"). No per-command allowlist (out of scope).
+  - Per session, held by the server in memory like the mode (a new tab gets it, a server
+    restart resets to off; chat-only problems keep both off). Read at each proposal, so a
+    change applies even mid-turn. WS: client `{type:'set_auto_accept', edits?, commands?}`;
+    `ready.autoAccept` and a broadcast `{type:'auto_accept', autoAccept}`.
+  - **Revert** (any applied agent edit, auto or manual): client `{type:'revert',
+    proposalId}` → server `{type:'reverted', proposalId, ok, message?}`. It restores the
+    previous content through the file API only if the file still holds exactly what the agent
+    wrote (never clobbers later changes); a file the agent created is not deleted (the
+    candidate removes it). The last 50 applied edits per session are revertible.
+  - Event log: `agent_auto_accept_changed {edits, commands}`; auto decisions are
+    `diff_decided`/`command_decided` with `auto: true` and `decisionMs: 0`; `diff_reverted
+    {proposalId, path}`. The coach/debrief snapshot counts auto-accepted diffs, auto-run
+    commands and reverts **apart** from the "accepted in < 5 s" metric (rubric item 3: an
+    auto-accepted edit was never reviewed; reviewing/reverting it afterwards counts for them).
 - The agent gets the brief + open file as context but never hidden data. It behaves like a
   normal coding assistant (it is not the coach).
 

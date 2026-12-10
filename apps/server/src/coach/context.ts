@@ -167,6 +167,15 @@ export interface ProcessSnapshot {
     switches: number;
     askedBeforeFirstProposal: boolean;
   };
+  /** Auto-accept usage (SPEC §6): toggles ever turned on, what went through unreviewed, and
+   * how many agent edits the candidate reverted afterwards. */
+  autoAccept: {
+    editsEverOn: boolean;
+    commandsEverOn: boolean;
+    autoAcceptedDiffs: number;
+    autoRunCommands: number;
+    revertedDiffs: number;
+  };
   testRuns: number;
   passingTestRuns: number;
   lastTestRun?: { exitCode: number | null; durationMs: number; at: string };
@@ -232,11 +241,19 @@ export function compactEvent(event: SessionEvent): string {
     case 'diff_proposed':
       return `${time} diff_proposed ${event.path}`;
     case 'diff_decided':
-      return `${time} diff_${event.decision} in ${event.decisionMs}ms`;
+      return event.auto
+        ? `${time} diff_auto_accepted (applied without review)`
+        : `${time} diff_${event.decision} in ${event.decisionMs}ms`;
+    case 'diff_reverted':
+      return `${time} diff_reverted ${event.path}`;
     case 'command_proposed':
       return `${time} command_proposed ${JSON.stringify(clip(event.command, 200))}`;
     case 'command_decided':
-      return `${time} command_${event.decision} in ${event.decisionMs}ms`;
+      return event.auto
+        ? `${time} command_auto_run (run without approval)`
+        : `${time} command_${event.decision} in ${event.decisionMs}ms`;
+    case 'agent_auto_accept_changed':
+      return `${time} agent_auto_accept edits=${event.edits ? 'on' : 'off'} commands=${event.commands ? 'on' : 'off'}`;
     case 'coach_hint_requested':
       return `${time} coach_requested ${event.question ? JSON.stringify(clip(event.question, 300)) : '(general)'}`;
     case 'coach_hint_given':
@@ -294,16 +311,26 @@ export function buildProcessSnapshot(
     })
     .map((bug) => bug.id);
 
+  // Auto-accepted decisions are counted apart: they were never reviewed, not "reviewed fast".
   const fastDiffAcceptances = events.filter(
-    (e) => e.type === 'diff_decided' && e.decision === 'accepted' && e.decisionMs < 5_000,
+    (e) =>
+      e.type === 'diff_decided' && !e.auto && e.decision === 'accepted' && e.decisionMs < 5_000,
   ).length;
   const fastCommandApprovals = events.filter(
-    (e) => e.type === 'command_decided' && e.decision === 'approved' && e.decisionMs < 5_000,
+    (e) =>
+      e.type === 'command_decided' && !e.auto && e.decision === 'approved' && e.decisionMs < 5_000,
   ).length;
   const decisions = events.filter(
     (e): e is Extract<SessionEvent, { type: 'diff_decided' | 'command_decided' }> =>
-      e.type === 'diff_decided' || e.type === 'command_decided',
+      (e.type === 'diff_decided' || e.type === 'command_decided') && !e.auto,
   );
+  const autoAccept = {
+    editsEverOn: events.some((e) => e.type === 'agent_auto_accept_changed' && e.edits),
+    commandsEverOn: events.some((e) => e.type === 'agent_auto_accept_changed' && e.commands),
+    autoAcceptedDiffs: events.filter((e) => e.type === 'diff_decided' && e.auto).length,
+    autoRunCommands: events.filter((e) => e.type === 'command_decided' && e.auto).length,
+    revertedDiffs: events.filter((e) => e.type === 'diff_reverted').length,
+  };
   const fastestDecisionMs = decisions.length
     ? Math.min(...decisions.map((e) => e.decisionMs))
     : undefined;
@@ -357,9 +384,7 @@ export function buildProcessSnapshot(
   })();
   if (firstGreenAfterFailure && firstGreenAfterFailure.type === 'run_finished')
     timeline.push('first green test run after a failure');
-  const firstDecision = events.find(
-    (e) => e.type === 'diff_decided' || e.type === 'command_decided',
-  );
+  const firstDecision = decisions[0];
   if (
     firstDecision &&
     (firstDecision.type === 'diff_decided' || firstDecision.type === 'command_decided')
@@ -382,6 +407,7 @@ export function buildProcessSnapshot(
     fastestDecisionMs,
     vagueAgentPrompts,
     agentModes,
+    autoAccept,
     testRuns: testRuns.length,
     passingTestRuns,
     lastTestRun:
@@ -413,6 +439,7 @@ export function formatProcessSnapshot(snapshot: ProcessSnapshot): string {
       `; ${snapshot.fastCommandApprovals} command(s) approved in < 5 s`,
     `vague agent prompts (< 8 words, no open file): ${snapshot.vagueAgentPrompts}`,
     `agent modes: ${snapshot.agentModes.askPrompts} Ask (read-only) prompt(s), ${snapshot.agentModes.agentPrompts} Agent prompt(s), ${snapshot.agentModes.switches} switch(es); asked before the first proposed edit/command: ${snapshot.agentModes.askedBeforeFirstProposal ? 'yes' : 'no'}`,
+    `auto-accept: edits ${snapshot.autoAccept.editsEverOn ? 'turned ON' : 'never on'}, commands ${snapshot.autoAccept.commandsEverOn ? 'turned ON' : 'never on'}; ${snapshot.autoAccept.autoAcceptedDiffs} diff(s) applied without review, ${snapshot.autoAccept.autoRunCommands} command(s) run without approval, ${snapshot.autoAccept.revertedDiffs} agent edit(s) reverted`,
     `test runs: ${snapshot.testRuns} (${snapshot.passingTestRuns} passing)` +
       (snapshot.lastTestRun
         ? `; last ${snapshot.lastTestRun.exitCode === 0 ? 'passed' : 'failed'} (${snapshot.lastTestRun.durationMs} ms) at ${snapshot.lastTestRun.at}`
@@ -438,6 +465,10 @@ export function buildObserverNote(newEvents: SessionEvent[], snapshot: ProcessSn
   if (snapshot.fastDiffAcceptances > 0 || snapshot.fastCommandApprovals > 0)
     parts.push(
       `${snapshot.fastDiffAcceptances} diff(s) and ${snapshot.fastCommandApprovals} command(s) were approved in under 5 s.`,
+    );
+  if (snapshot.autoAccept.autoAcceptedDiffs > 0 || snapshot.autoAccept.autoRunCommands > 0)
+    parts.push(
+      `Auto-accept: ${snapshot.autoAccept.autoAcceptedDiffs} diff(s) applied and ${snapshot.autoAccept.autoRunCommands} command(s) run without review (${snapshot.autoAccept.revertedDiffs} reverted).`,
     );
   if (snapshot.vagueAgentPrompts > 0)
     parts.push(`${snapshot.vagueAgentPrompts} very short agent prompt(s) with no open file.`);
