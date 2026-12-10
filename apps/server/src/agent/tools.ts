@@ -1,6 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { z } from 'zod';
 import type {
   AgentAutoAccept,
@@ -9,10 +7,10 @@ import type {
   SessionEventBody,
 } from '@mock-coding/shared';
 import {
-  IGNORED_DIRS,
   MAX_FILE_BYTES,
   readWorkspaceFile,
   resolveInWorkspace,
+  walkWorkspaceFiles,
 } from '../sessions/paths.js';
 import { killRun, runWrapper } from '../sessions/container.js';
 import type { ContainerBackend } from '../sessions/backend.js';
@@ -230,38 +228,12 @@ function isNotFound(err: unknown): boolean {
   return (err as { statusCode?: number }).statusCode === 404;
 }
 
-async function walkFiles(
-  rootAbs: string,
-  dirAbs: string,
-  out: string[],
-  limit: number,
-): Promise<boolean> {
-  let entries;
-  try {
-    entries = await readdir(dirAbs, { withFileTypes: true });
-  } catch {
-    return true;
-  }
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
-    if (out.length >= limit) return false;
-    if (entry.isDirectory()) {
-      if (IGNORED_DIRS.has(entry.name)) continue;
-      if (!(await walkFiles(rootAbs, path.join(dirAbs, entry.name), out, limit))) return false;
-    } else if (entry.isFile()) {
-      out.push(path.relative(rootAbs, path.join(dirAbs, entry.name)).split(path.sep).join('/'));
-    }
-    // symlinks and special files are skipped (they are not workspace content)
-  }
-  return true;
-}
-
 async function listWorkspaceDir(host: ToolHost, rel: string, limit: number): Promise<string> {
   const target = await resolveInWorkspace(host.workspaceDir, rel);
   if (!target.exists) throw new ToolFailure(`path not found: ${rel}`);
   if (!target.isDir) return `f ${target.rel} (file — use read_file to read it)`;
   const lines: string[] = [];
-  const complete = await walkFiles(host.workspaceDir, target.abs, lines, limit);
+  const complete = await walkWorkspaceFiles(host.workspaceDir, target.abs, lines, limit);
   if (lines.length === 0) return `empty directory: ${target.rel}`;
   lines.push('');
   if (!complete) lines.push(`… truncated at ${limit} entries`);
@@ -274,7 +246,7 @@ async function grepWorkspace(host: ToolHost, args: z.infer<typeof grepSchema>): 
   const files: string[] = [];
   let limited = false;
   if (target.isDir) {
-    limited = !(await walkFiles(host.workspaceDir, target.abs, files, 2000));
+    limited = !(await walkWorkspaceFiles(host.workspaceDir, target.abs, files, 2000));
   } else {
     files.push(target.rel);
   }
@@ -303,11 +275,12 @@ async function grepWorkspace(host: ToolHost, args: z.infer<typeof grepSchema>): 
     if (matches >= args.maxMatches || truncated) break;
     let content: string;
     try {
-      content = await readFile(path.join(host.workspaceDir, file), 'utf8');
+      // Same symlink-refusing, O_NOFOLLOW reader as the file API (a file can be swapped for a
+      // symlink between the walk and the read).
+      content = (await readWorkspaceFile(host.workspaceDir, file)).content;
     } catch {
-      continue; // unreadable/binary: skip rather than fail the whole search
+      continue; // unreadable/binary/too large: skip rather than fail the whole search
     }
-    if (content.includes('\0')) continue;
     const fileLines = content.split('\n');
     const hits: number[] = [];
     fileLines.forEach((line, i) => {

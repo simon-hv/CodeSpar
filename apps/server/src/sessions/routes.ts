@@ -6,6 +6,8 @@ import {
   FileWriteRequest,
   FileWriteResponse,
   RunRequest,
+  SearchQuery,
+  SearchResponse,
   SessionListResponse,
   SessionResponse,
   TerminalClientMessage,
@@ -18,6 +20,7 @@ import type { WebSocket } from 'ws';
 import { allowedOriginHosts, isAllowedOrigin } from './origin.js';
 import { PathError, listWorkspace, readWorkspaceFile } from './paths.js';
 import { SessionError, type SessionManager } from './manager.js';
+import { SearchError } from './search.js';
 
 export interface SessionRoutesOptions {
   manager: SessionManager;
@@ -26,7 +29,7 @@ export interface SessionRoutesOptions {
 }
 
 function sendError(reply: FastifyReply, err: unknown) {
-  if (err instanceof SessionError || err instanceof PathError) {
+  if (err instanceof SessionError || err instanceof PathError || err instanceof SearchError) {
     return reply.code(err.statusCode).send({ error: err.message });
   }
   throw err;
@@ -138,6 +141,25 @@ export async function sessionRoutes(app: FastifyInstance, opts: SessionRoutesOpt
       }
     },
   );
+
+  // ---- project-wide search (Search view) ----
+
+  app.get<{ Params: { id: string } }>('/api/sessions/:id/search', async (req, reply) => {
+    const query = SearchQuery.safeParse(req.query);
+    if (!query.success) return reply.code(400).send({ error: 'invalid search query' });
+    try {
+      const { q, regex, caseSensitive, wholeWord } = query.data;
+      const res = await manager.search(req.params.id, {
+        query: q,
+        regex,
+        caseSensitive,
+        wholeWord,
+      });
+      return SearchResponse.parse(res);
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
 
   // ---- UI events (file opened, brief opened) ----
 

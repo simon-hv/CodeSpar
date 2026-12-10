@@ -15,6 +15,7 @@ import {
   type AgentPanelMode,
   type SessionEvent,
   type SessionEventBody,
+  type SearchResponse,
   type SessionInfo,
   type SessionWsMessage,
   type TerminalServerMessage,
@@ -44,6 +45,7 @@ import {
   TailBuffer,
   outputTail,
 } from './terminalLog.js';
+import { searchWorkspace, type SearchOptions } from './search.js';
 import { WorkspaceWatcher, type WorkspaceChange } from './watcher.js';
 
 export class SessionError extends Error {
@@ -113,7 +115,12 @@ interface Session {
   sealed: boolean;
   /** path → expiry: recent writes through the file API (not re-logged as external changes). */
   apiWrites: Map<string, number>;
+  /** Last workspace search, logged once no other search follows within the settle delay. */
+  pendingSearch?: { event: SessionEventBody & { type: 'workspace_search' }; timer: NodeJS.Timeout };
 }
+
+/** Searches closer together than this are typing/refining: only the last one is logged. */
+const SEARCH_LOG_SETTLE_MS = 1500;
 
 const DEFAULT_RUN_TIMEOUT: Record<RunCommandName, number> = { test: 10 * 60_000, run: 30 * 60_000 };
 
@@ -304,6 +311,7 @@ export class SessionManager {
     // and the candidate's terminal/runs are closed.
     session.sealed = true;
 
+    this.flushSearchLog(session);
     if (session.timer) clearTimeout(session.timer);
     session.watcher.close();
     for (const close of session.terminals) close();
@@ -588,6 +596,42 @@ export class SessionManager {
       });
     }
     return { rel: res.rel, size: res.size };
+  }
+
+  /**
+   * Search view (VS Code style): searches the workspace through the same path-safe helpers as
+   * the file API. Refused while sealed, and re-checked afterwards: if an end started during the
+   * search, hidden tests may have been copied in, so the results are dropped (409).
+   */
+  async search(id: string, opts: SearchOptions): Promise<SearchResponse> {
+    const session = this.livePublic(id);
+    const result = await searchWorkspace(session.workspaceDir, opts);
+    if (session.sealed) throw new SessionError('session is being ended', 409);
+    if (session.pendingSearch) clearTimeout(session.pendingSearch.timer);
+    const timer = setTimeout(() => this.flushSearchLog(session), SEARCH_LOG_SETTLE_MS);
+    timer.unref();
+    session.pendingSearch = {
+      timer,
+      event: {
+        type: 'workspace_search',
+        query: opts.query,
+        regex: opts.regex,
+        caseSensitive: opts.caseSensitive,
+        wholeWord: opts.wholeWord,
+        files: result.files.length,
+        matches: result.totalMatches,
+        truncated: result.truncated,
+      },
+    };
+    return result;
+  }
+
+  private flushSearchLog(session: Session): void {
+    const pending = session.pendingSearch;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    session.pendingSearch = undefined;
+    void session.log.append(pending.event).catch(() => undefined);
   }
 
   private onWorkspaceChange(session: Session, change: WorkspaceChange): void {

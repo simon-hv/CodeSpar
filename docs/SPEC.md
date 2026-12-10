@@ -16,8 +16,8 @@ over Tailscale at `https://mock-coding.lab.simon-hv.dev` (Launchpad router → N
 │ Top bar: problem title · timer (45/60 min) · Brief · Coach · End      │
 ├──────────┬─────────────────────────────────────┬──────────────────────┤
 │ File     │ Editor (Monaco, tabs, save)         │ Agent panel          │
-│ tree     │                                     │ (chat, streaming,    │
-│          │                                     │  tool calls, diffs   │
+│ tree /   │                                     │ (chat, streaming,    │
+│ Search   │                                     │  tool calls, diffs   │
 │          ├─────────────────────────────────────┤  to accept/reject)   │
 │          │ Bottom: Terminal (xterm) · Run/Test │                      │
 │          │ buttons · Brief tab · Coach tab     │                      │
@@ -113,13 +113,38 @@ Rules:
   output into the bottom panel.
 - Files: tree/read/write API on the host side of the bind mount, path-traversal safe;
   a watcher pushes changes (from the terminal or the agent) to the editor.
+- Search (VS Code style): the session activity bar switches the side bar between Explorer and
+  Search (`Ctrl/Cmd+Shift+F`). `GET /api/sessions/:id/search?q=&regex=&caseSensitive=&wholeWord=`
+  (flags `1`/`true`) returns matches grouped by file (`path`, 1-based `line`/`column`,
+  `length`, a `preview` window + `previewStart`). It runs on the host side of the bind mount
+  with the agent `grep` walker and the file API reader: no symlinks, ignored dirs skipped
+  (`node_modules`, `.git`, caches…), binary and > 2 MB files skipped. Caps: 2000 matches,
+  5000 files, 3 s, lines searched up to 10 000 chars (`truncated: true` when hit). Same origin
+  check; 409 while the workspace is sealed, re-checked after the search. The web debounces
+  (300 ms); clicking a result opens the file and selects the match.
+- Go to definition (Ctrl/Cmd+click, F12, peek): the web loads the workspace's source files
+  (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs/.py/.pyi`, through the file API, ≤ 300 files,
+  ≤ 256 KB each, ≤ 4 MB total, in tree order) as background Monaco models at
+  `file:///workspace/<path>`, shared with the tabs (closed files follow the disk via the
+  watcher, open ones their buffer; all disposed when the session page unmounts). A definition
+  in another file opens its tab with the range selected (Monaco editor opener).
+  - TS/JS: Monaco's TS worker (bundler resolution, `.ts` imports allowed, `allowJs`, eager
+    model sync). No `node_modules` in the browser: package symbols don't resolve and semantic
+    diagnostics stay off.
+  - Python: no language server (containers are offline, the images have no Node for
+    pyright); a client-side resolver over the loaded models handles imports (absolute,
+    relative, aliases, multi-line, package re-exports), `module.attr`, parameters/locals of
+    the enclosing function and file-level `def`/`class`/assignments, then falls back to every
+    `def`/`class` of that name (peek when several). No type inference (`self.x`,
+    `obj.method` use the name fallback).
 - Lifecycle: idle TTL + explicit End; on server start, reap orphan containers by label.
 - arm64 + 16 KB pages: use official `node`/`python` images (no jemalloc-based images).
 
 ## 5. Event log
 
 Every meaningful action is appended to `data/sessions/<id>/events.jsonl` with a timestamp:
-file opened/saved (with diff), terminal command typed (input line) and its exit/output tail,
+file opened/saved (with diff), workspace search (query, options, match/file counts; logged
+server-side, searches less than 1.5 s apart coalesced into the last one), terminal command typed (input line) and its exit/output tail,
 Run/Test clicks with result, agent prompt, agent response, agent tool calls, diff
 proposed/accepted/rejected (+ time spent before deciding; auto-accepted ones flagged) and
 reverted, auto-accept toggles, coach hint requested/given, brief
