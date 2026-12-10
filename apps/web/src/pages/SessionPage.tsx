@@ -1,6 +1,6 @@
 import {
   OVERTIME_MINUTES,
-  type AgentSettingsView,
+  type SettingsView,
   type RunCommandName,
   type SessionEndReason,
   type SessionInfo,
@@ -246,7 +246,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
   // ---------------------------------------------------------------- bottom panel
   const [bottomTab, setBottomTab] = useState<BottomTab>('Terminal');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settings, setSettings] = useState<AgentSettingsView | null>(null);
+  const [settings, setSettings] = useState<SettingsView | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const openSettings = useCallback(async () => {
     setSettingsError(null);

@@ -1,7 +1,8 @@
 import { DiffEditor } from '@monaco-editor/react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { AgentServerMessage, AgentProviderId } from '@mock-coding/shared';
+import type { AgentServerMessage, LlmProviderKind } from '@mock-coding/shared';
+import { useProviderStatus } from '../lib/providers';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { languageForPath } from '../lib/language';
 import { useAgentSocket } from '../lib/useAgentSocket';
@@ -69,11 +70,16 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState('');
   const [ready, setReady] = useState<{
-    provider: AgentProviderId;
+    provider: LlmProviderKind;
     model: string;
     mode: Mode;
-    hasApiKey: boolean;
+    providerReady: boolean;
+    reason?: string;
   } | null>(null);
+  // Refreshed when the settings are saved (the socket's `ready` is only sent on connect).
+  const status = useProviderStatus();
+  const provider = status.data ?? (ready && { ...ready, ready: ready.providerReady });
+  const notReady = provider ? !provider.ready : false;
   const assistantId = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -88,7 +94,8 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
           provider: msg.provider,
           model: msg.model,
           mode: msg.mode,
-          hasApiKey: msg.hasApiKey,
+          providerReady: msg.providerReady,
+          ...(msg.reason ? { reason: msg.reason } : {}),
         });
         break;
       case 'text': {
@@ -223,8 +230,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
 
   const submit = useCallback(() => {
     const text = draft.trim();
-    if (!text || busy || !ready) return;
-    if (ready.provider === 'api-key' && !ready.hasApiKey) return;
+    if (!text || busy || !ready || notReady) return;
     setDraft('');
     setBusy(true);
     assistantId.current = null;
@@ -236,7 +242,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
         ? { path: activeFile.path, content: activeFile.content.slice(0, 500_000) }
         : undefined,
     });
-  }, [activeFile, busy, draft, ready, send]);
+  }, [activeFile, busy, draft, ready, notReady, send]);
 
   const decide = useCallback(
     (proposalId: string, decision: 'approved' | 'rejected') => {
@@ -245,15 +251,16 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
     [send],
   );
 
-  const disabled =
-    !live || !connected || !ready || (ready.provider === 'api-key' && !ready.hasApiKey) || busy;
+  const disabled = !live || !connected || !ready || notReady || busy;
 
   return (
     <aside className="flex h-full flex-col bg-ide-panel" aria-label="Agent panel">
       <PaneHeader>Agent</PaneHeader>
       <div className="flex shrink-0 items-center gap-1.5 border-b border-ide-border px-2 py-1">
-        <span className={chip}>{ready?.provider ?? '…'}</span>
-        <span className="truncate font-mono text-[10px] text-ide-muted">{ready?.model ?? ''}</span>
+        <span className={chip}>{provider?.provider ?? '…'}</span>
+        <span className="truncate font-mono text-[10px] text-ide-muted">
+          {provider?.model ?? ''}
+        </span>
         <span className={chip}>{ready?.mode ?? '…'}</span>
         <button
           type="button"
@@ -278,9 +285,9 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
                 (you accept/reject) and run commands (you approve).
               </>
             )}
-            {ready?.provider === 'api-key' && !ready.hasApiKey && (
+            {notReady && (
               <div className="mt-1 text-amber-400">
-                No API key configured — add one in Settings (or switch to the Claude subscription).
+                {provider?.reason ?? 'The model provider is not ready — open Settings.'}
               </div>
             )}
           </div>
@@ -351,8 +358,8 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
           placeholder={
             !ready
               ? 'Connecting to agent…'
-              : ready.provider === 'api-key' && !ready.hasApiKey
-                ? 'Add an API key in Settings first…'
+              : notReady
+                ? 'Configure the model provider in Settings first…'
                 : busy
                   ? 'Agent is working…'
                   : 'Ask the agent… (Enter to send, Shift+Enter for a newline)'

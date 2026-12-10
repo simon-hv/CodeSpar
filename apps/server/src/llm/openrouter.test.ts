@@ -258,9 +258,9 @@ describe('OpenRouter agent provider', () => {
     expect(messages[3]).toMatchObject({ role: 'tool', tool_call_id: 'call_1' });
     expect(String(messages[3]?.content)).toContain('hello from the workspace');
     expect(emitted.some((m) => m.type === 'tool_result' && !m.isError)).toBe(true);
-    expect(emitted.filter((m) => m.type === 'text').map((m) => m.type === 'text' && m.delta)).toEqual(
-      ['The file says hello.'],
-    );
+    expect(
+      emitted.filter((m) => m.type === 'text').map((m) => m.type === 'text' && m.delta),
+    ).toEqual(['The file says hello.']);
   });
 });
 
@@ -302,9 +302,9 @@ describe('OpenRouter coach and generator providers', () => {
       '{"ok":true}',
     );
     expect(calls[1]?.body.max_tokens).toBe(16_000);
-    await expect(provider.complete({ system: 's', prompt: 'p', maxTokens: 64_000 })).rejects.toThrow(
-      /truncated/,
-    );
+    await expect(
+      provider.complete({ system: 's', prompt: 'p', maxTokens: 64_000 }),
+    ).rejects.toThrow(/truncated/);
   });
 });
 

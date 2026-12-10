@@ -8,6 +8,8 @@ import {
 import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { AppShell, Link } from '../components/AppShell';
 import { ui } from '../components/buttonStyles';
+import { ProviderStatusPanel } from '../components/ProviderStatus';
+import { useProviderStatus } from '../lib/providers';
 import { clearOfferDraft, readOfferDraft } from './offerDraft';
 import {
   currentStage,
@@ -52,6 +54,9 @@ export function GeneratePage() {
   const [running, setRunning] = useState(() => jobFromUrl() !== null);
   const [formError, setFormError] = useState<string | null>(null);
   const [progress, dispatch] = useReducer(reducer, emptyProgress);
+  // Generation runs on the configured provider: block it up front when that can't work.
+  const providerStatus = useProviderStatus();
+  const providerReady = providerStatus.data?.ready === true;
 
   // The draft was consumed by the initial state; drop it so a reload starts clean.
   useEffect(() => clearOfferDraft(), []);
@@ -78,6 +83,7 @@ export function GeneratePage() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (!providerReady) return;
     const body: GenerateRequest = {
       ...(source === 'url' ? { offerUrl: offerUrl.trim() } : { offerText: offerText.trim() }),
       ...(language ? { language } : {}),
@@ -255,13 +261,22 @@ export function GeneratePage() {
               </div>
             </div>
 
+            <div className="border-t border-ide-border pt-4">
+              <ProviderStatusPanel />
+            </div>
+
             <div className="flex flex-col gap-2.5 border-t border-ide-border pt-4">
               {formError && (
                 <p role="alert" className="text-ide-error">
                   {formError}
                 </p>
               )}
-              <button type="submit" className={`${ui.primary} h-8 w-full`}>
+              <button
+                type="submit"
+                className={`${ui.primary} h-8 w-full`}
+                disabled={!providerReady}
+                title={providerReady ? undefined : 'Configure a working model in Settings first'}
+              >
                 Generate
               </button>
               <span className="leading-normal text-ide-muted">

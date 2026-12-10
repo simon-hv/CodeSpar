@@ -84,7 +84,10 @@ describe('settings API', () => {
       hasOpenrouterApiKey: true,
     });
 
-    const file = JSON.parse(await readFile(settingsPath(dataDir), 'utf8')) as Record<string, string>;
+    const file = JSON.parse(await readFile(settingsPath(dataDir), 'utf8')) as Record<
+      string,
+      string
+    >;
     expect(file.openrouterApiKey).toBe(OPENROUTER_KEY);
 
     const view = await app.inject({ method: 'GET', url: '/api/settings' });
@@ -179,7 +182,9 @@ describe('POST /api/settings/test (mocked network)', () => {
       payload: { openrouterApiKey: other },
     });
     expect(res.payload).not.toContain(other);
-    const view = SettingsView.parse((await app.inject({ method: 'GET', url: '/api/settings' })).json());
+    const view = SettingsView.parse(
+      (await app.inject({ method: 'GET', url: '/api/settings' })).json(),
+    );
     expect(view.hasOpenrouterApiKey).toBe(false);
   });
 });

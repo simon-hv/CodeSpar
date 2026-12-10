@@ -5,10 +5,12 @@ export interface DialogProps {
   children: ReactNode;
   actions: ReactNode;
   onCancel?: () => void;
+  /** Tailwind width class (default `w-[28rem]`). */
+  width?: string;
 }
 
 /** Modal built on <dialog> (focus trap + Escape handled by the browser). */
-export function Dialog({ title, children, actions, onCancel }: DialogProps) {
+export function Dialog({ title, children, actions, onCancel, width = 'w-[28rem]' }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -23,7 +25,7 @@ export function Dialog({ title, children, actions, onCancel }: DialogProps) {
         e.preventDefault();
         onCancel?.();
       }}
-      className="m-auto w-[28rem] rounded-md border border-ide-border bg-ide-panel p-0 text-ide-text shadow-2xl backdrop:bg-black/60"
+      className={`m-auto ${width} max-h-[90vh] rounded-md border border-ide-border bg-ide-panel p-0 text-ide-text shadow-2xl backdrop:bg-black/60`}
     >
       <div className="p-5">
         <h2 id="dialog-title" className="mb-2 text-base font-semibold text-white">

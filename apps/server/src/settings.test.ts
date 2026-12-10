@@ -69,7 +69,10 @@ describe('settings file', () => {
       model: 'default',
       anthropicApiKey: ANTHROPIC_KEY,
     });
-    await writeFile(settingsPath(d), JSON.stringify({ provider: 'subscription', model: 'default' }));
+    await writeFile(
+      settingsPath(d),
+      JSON.stringify({ provider: 'subscription', model: 'default' }),
+    );
     expect((await loadSettings(d)).provider).toBe('claude-subscription');
   });
 
