@@ -61,8 +61,17 @@ export const AgentClientMessage = z.discriminatedUnion('type', [
   }),
   /** Undo an applied agent edit (only while the file still holds the agent's content). */
   z.strictObject({ type: z.literal('revert'), proposalId: z.string().min(1).max(200) }),
+  /** App-level heartbeat (every ~20 s); the server answers `pong`. Keeps idle proxies open. */
+  z.strictObject({ type: z.literal('ping') }),
 ]);
 export type AgentClientMessage = z.infer<typeof AgentClientMessage>;
+
+/**
+ * Turn messages carry a per-session `seq` (strictly increasing within one `stream`). The server
+ * keeps recent ones; a client reconnecting with `?stream=<id>&since=<seq>` gets those it
+ * missed, so a dropped socket loses nothing (SPEC §6, connection resilience).
+ */
+const seq = { seq: z.number().int().nonnegative().optional() };
 
 /** Server → client. */
 export const AgentServerMessage = z.discriminatedUnion('type', [
@@ -78,12 +87,26 @@ export const AgentServerMessage = z.discriminatedUnion('type', [
     /** Same check as `GET /api/settings/status`: false → prompts are refused. */
     providerReady: z.boolean(),
     reason: z.string().optional(),
+    /** A turn is in flight (e.g. after a reconnect): the composer stays in "working" state. */
+    busy: z.boolean(),
+    /** Identifies the server-side message stream (a new one after a server restart). */
+    stream: z.string(),
+    /** Turn messages with `seq` > this value follow (replayed first, then live). */
+    resumeFrom: z.number().int().nonnegative(),
+    /** Some missed messages had already left the replay buffer. */
+    gap: z.boolean().optional(),
   }),
+  z.strictObject({ type: z.literal('pong') }),
   /** The mode changed (this tab or another one on the same session). */
-  z.strictObject({ type: z.literal('mode'), mode: AgentPanelMode, maxMode: AgentPanelMode }),
+  z.strictObject({
+    type: z.literal('mode'),
+    mode: AgentPanelMode,
+    maxMode: AgentPanelMode,
+    ...seq,
+  }),
   /** The auto-accept toggles changed (this tab or another one). */
-  z.strictObject({ type: z.literal('auto_accept'), autoAccept: AgentAutoAccept }),
-  z.strictObject({ type: z.literal('text'), delta: z.string() }),
+  z.strictObject({ type: z.literal('auto_accept'), autoAccept: AgentAutoAccept, ...seq }),
+  z.strictObject({ type: z.literal('text'), delta: z.string(), ...seq }),
   z.strictObject({
     type: z.literal('tool_call'),
     callId: z.string(),
@@ -91,13 +114,20 @@ export const AgentServerMessage = z.discriminatedUnion('type', [
     tool: z.string(),
     input: z.unknown(),
     state: z.enum(['running', 'awaiting_approval', 'done', 'error']),
+    ...seq,
   }),
-  z.strictObject({ type: z.literal('tool_output'), callId: z.string(), chunk: z.string() }),
+  z.strictObject({
+    type: z.literal('tool_output'),
+    callId: z.string(),
+    chunk: z.string(),
+    ...seq,
+  }),
   z.strictObject({
     type: z.literal('tool_result'),
     callId: z.string(),
     output: z.string(),
     isError: z.boolean(),
+    ...seq,
   }),
   z.strictObject({
     type: z.literal('proposal'),
@@ -111,6 +141,7 @@ export const AgentServerMessage = z.discriminatedUnion('type', [
     newContent: z.string().optional(),
     /** Applied/run without asking (auto-accept was on); `approval_resolved` follows at once. */
     autoAccepted: z.boolean().optional(),
+    ...seq,
   }),
   z.strictObject({
     type: z.literal('approval_resolved'),
@@ -119,6 +150,7 @@ export const AgentServerMessage = z.discriminatedUnion('type', [
     decisionMs: z.number().int(),
     timedOut: z.boolean().optional(),
     autoAccepted: z.boolean().optional(),
+    ...seq,
   }),
   /** Answer to a `revert`: `ok` false → `message` says why (file changed since, created file…). */
   z.strictObject({
@@ -126,11 +158,25 @@ export const AgentServerMessage = z.discriminatedUnion('type', [
     proposalId: z.string(),
     ok: z.boolean(),
     message: z.string().optional(),
+    ...seq,
   }),
-  z.strictObject({ type: z.literal('turn_end'), stopReason: z.string(), ok: z.boolean() }),
-  z.strictObject({ type: z.literal('error'), message: z.string(), retryable: z.boolean() }),
+  z.strictObject({
+    type: z.literal('turn_end'),
+    stopReason: z.string(),
+    ok: z.boolean(),
+    ...seq,
+  }),
+  z.strictObject({
+    type: z.literal('error'),
+    message: z.string(),
+    retryable: z.boolean(),
+    ...seq,
+  }),
 ]);
 export type AgentServerMessage = z.infer<typeof AgentServerMessage>;
+
+/** Turn messages (sequenced, buffered server-side and replayed on reconnect). */
+export type AgentTurnMessage = Exclude<AgentServerMessage, { type: 'ready' | 'pong' }>;
 
 /** The MCP server name used by the Agent SDK; tool names arrive prefixed with it. */
 export const AGENT_MCP_SERVER = 'workspace';

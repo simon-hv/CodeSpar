@@ -62,7 +62,11 @@ export function TerminalView({ sessionId, visible }: { sessionId: string; visibl
           term.write(`\r\n\x1b[90m[shell exited: ${msg.exitCode ?? '?'}]\x1b[0m\r\n`);
         else term.write(`\r\n\x1b[31m[terminal error: ${msg.message}]\x1b[0m\r\n`);
       };
-      socket.onclose = () => setStatus('closed');
+      // The server pings every socket (25 s), so idle proxies no longer cut the shell.
+      socket.onclose = (ev) => {
+        console.info(`[terminal ws] closed (code ${ev.code}${ev.reason ? `, ${ev.reason}` : ''})`);
+        setStatus('closed');
+      };
     }, 0);
 
     return () => {

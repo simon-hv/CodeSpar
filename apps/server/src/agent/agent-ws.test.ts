@@ -23,6 +23,32 @@ let app: FastifyInstance;
 let port: number;
 let behavior: (input: AgentTurnInput) => Promise<void>;
 let captured: AgentTurnInput[];
+/** A turn survives this long without a socket (short so the expiry test stays fast). */
+const GRACE_MS = 1500;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A turn that emits `first`, waits for `release()` (or abort), then emits `second`. */
+function gatedBehavior() {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const state = { aborted: false };
+  const run = async (input: AgentTurnInput) => {
+    input.host.emit({ type: 'text', delta: 'first ' });
+    await Promise.race([
+      gate,
+      new Promise<void>((resolve) =>
+        input.signal.addEventListener('abort', () => {
+          state.aborted = true;
+          resolve();
+        }),
+      ),
+    ]);
+    if (input.signal.aborted) throw new Error('aborted');
+    input.host.emit({ type: 'text', delta: 'second' });
+  };
+  return { run, release: () => release(), state };
+}
 
 function proposeBehavior(newContent: string) {
   return async (input: AgentTurnInput) => {
@@ -52,9 +78,9 @@ interface Connection {
   close: () => void;
 }
 
-function connect(sessionId: string): Promise<Connection> {
+function connect(sessionId: string, query = ''): Promise<Connection> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}/agent`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/sessions/${sessionId}/agent${query}`);
     const messages: ClientMessage[] = [];
     const timer = setTimeout(() => reject(new Error('WebSocket connect timeout')), 3000);
     ws.onopen = () => {
@@ -121,7 +147,7 @@ beforeAll(async () => {
     {
       problemRoots: [{ dir: problemsDir, source: 'seed' }],
       sessions: { dataDir, backend: fakeBackend() },
-      agent: { createProvider: () => scriptedProvider() },
+      agent: { createProvider: () => scriptedProvider(), detachGraceMs: GRACE_MS },
     },
   );
   behavior = async () => undefined;
@@ -462,6 +488,125 @@ describe('agent panel over WebSocket', () => {
       expect(captured[0]!.host.mode).toBe('chat');
       const events = await readEvents(dir);
       expect(events.some((e) => e.type === 'agent_mode_changed')).toBe(false);
+    } finally {
+      conn.close();
+    }
+  });
+});
+
+describe('agent socket resilience (heartbeat + resume)', () => {
+  const texts = (messages: ClientMessage[]) =>
+    messages.flatMap((m) => (m.type === 'text' ? [m.delta] : []));
+
+  it('answers an app-level ping with pong', async () => {
+    const { id } = await createSession('fixture-py');
+    const conn = await connect(id);
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      conn.send({ type: 'ping' });
+      await waitFor(conn.messages, (m) => m.type === 'pong');
+    } finally {
+      conn.close();
+    }
+  });
+
+  it('keeps the turn running across a reconnect and replays only the missed messages', async () => {
+    const { id } = await createSession('fixture-py');
+    const gated = gatedBehavior();
+    behavior = gated.run;
+    const first = await connect(id);
+    const ready = await waitFor(first.messages, (m) => m.type === 'ready');
+    if (ready.type !== 'ready') throw new Error('expected ready');
+    expect(ready.busy).toBe(false);
+    first.send({ type: 'prompt', text: 'Explain the code' });
+    const seen = await waitFor(first.messages, (m) => m.type === 'text');
+    expect(seen.type === 'text' && seen.seq).toBeGreaterThan(0);
+    first.close(); // e.g. the proxy dropped the idle socket
+
+    await sleep(100);
+    gated.release(); // the turn finishes while nobody is connected
+    await sleep(100);
+
+    const since = seen.type === 'text' ? seen.seq : 0;
+    const second = await connect(id, `?stream=${ready.stream}&since=${since}`);
+    try {
+      const again = await waitFor(second.messages, (m) => m.type === 'ready');
+      expect(again.type === 'ready' && again.stream).toBe(ready.stream);
+      expect(again.type === 'ready' && again.resumeFrom).toBe(since);
+      expect(again.type === 'ready' && again.gap).toBeUndefined();
+      const end = await waitFor(second.messages, (m) => m.type === 'turn_end');
+      expect(end.type === 'turn_end' && end.ok).toBe(true);
+      expect(gated.state.aborted).toBe(false);
+      // `first ` was already delivered: only `second` is replayed, in order, before turn_end.
+      expect(texts(second.messages)).toEqual(['second']);
+      const types = second.messages.map((m) => m.type);
+      expect(types.indexOf('text')).toBeLessThan(types.indexOf('turn_end'));
+    } finally {
+      second.close();
+    }
+  });
+
+  it('gives a fresh client mid-turn busy=true and the running turn so far', async () => {
+    const { id } = await createSession('fixture-py');
+    const gated = gatedBehavior();
+    behavior = gated.run;
+    const first = await connect(id);
+    await waitFor(first.messages, (m) => m.type === 'ready');
+    first.send({ type: 'prompt', text: 'Explain the code' });
+    await waitFor(first.messages, (m) => m.type === 'text');
+
+    const reload = await connect(id); // e.g. a page reload: no stream/since
+    try {
+      const ready = await waitFor(reload.messages, (m) => m.type === 'ready');
+      expect(ready.type === 'ready' && ready.busy).toBe(true);
+      await waitFor(reload.messages, (m) => m.type === 'text');
+      expect(texts(reload.messages)).toEqual(['first ']);
+      gated.release();
+      await waitFor(reload.messages, (m) => m.type === 'turn_end');
+      await waitFor(first.messages, (m) => m.type === 'turn_end');
+      expect(texts(reload.messages)).toEqual(['first ', 'second']);
+    } finally {
+      first.close();
+      reload.close();
+    }
+  });
+
+  it('stops the turn once nobody reconnected within the grace period', async () => {
+    const { id } = await createSession('fixture-py');
+    const gated = gatedBehavior();
+    behavior = gated.run;
+    const first = await connect(id);
+    const ready = await waitFor(first.messages, (m) => m.type === 'ready');
+    if (ready.type !== 'ready') throw new Error('expected ready');
+    first.send({ type: 'prompt', text: 'Explain the code' });
+    const seen = await waitFor(first.messages, (m) => m.type === 'text');
+    first.close();
+
+    await sleep(GRACE_MS / 2);
+    expect(gated.state.aborted).toBe(false);
+    await sleep(GRACE_MS);
+    expect(gated.state.aborted).toBe(true);
+
+    const since = seen.type === 'text' ? seen.seq : 0;
+    const second = await connect(id, `?stream=${ready.stream}&since=${since}`);
+    try {
+      const again = await waitFor(second.messages, (m) => m.type === 'ready');
+      expect(again.type === 'ready' && again.busy).toBe(false);
+      const end = await waitFor(second.messages, (m) => m.type === 'turn_end');
+      expect(end.type === 'turn_end' && end.stopReason).toBe('aborted');
+    } finally {
+      second.close();
+    }
+  });
+
+  it('treats an unknown stream (server restarted) as a fresh client', async () => {
+    const { id } = await createSession('fixture-py');
+    const conn = await connect(id, '?stream=old-server&since=42');
+    try {
+      const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
+      expect(ready.type === 'ready' && ready.stream).not.toBe('old-server');
+      expect(ready.type === 'ready' && ready.busy).toBe(false);
+      expect(ready.type === 'ready' && ready.resumeFrom).toBe(0);
     } finally {
       conn.close();
     }

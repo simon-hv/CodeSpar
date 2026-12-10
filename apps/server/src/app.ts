@@ -14,6 +14,7 @@ import { debriefRoutes } from './debrief/routes.js';
 import { SessionManager, type SessionManagerOptions } from './sessions/manager.js';
 import { sessionRoutes } from './sessions/routes.js';
 import { settingsRoutes, type SettingsRoutesOptions } from './settingsRoutes.js';
+import { startWsHeartbeat } from './wsHeartbeat.js';
 
 const VERSION = '0.0.0';
 
@@ -32,7 +33,13 @@ export interface AppOptions {
   /** Session manager options (data dir, container backend, TTLs). */
   sessions?: Omit<SessionManagerOptions, 'problemRoots'>;
   /** Inject a provider (tests); defaults to reading `data/settings.json`. */
-  agent?: { createProvider?: AgentServiceOptions['createProvider'] };
+  agent?: {
+    createProvider?: AgentServiceOptions['createProvider'];
+    /** How long a turn survives without a connected socket (tests shorten it). */
+    detachGraceMs?: number;
+  };
+  /** WebSocket ping-frame interval (default 25 s). */
+  wsHeartbeatMs?: number;
   /** Coach (SPEC §7): provider override and observer cadence (tests). */
   coach?: {
     createProvider?: CoachServiceOptions['createProvider'];
@@ -54,6 +61,9 @@ export interface AppOptions {
 export async function buildApp(opts: FastifyServerOptions = {}, appOpts: AppOptions = {}) {
   const app = Fastify(opts);
   await app.register(websocket);
+  // Keeps every WebSocket alive through idle-timeout proxies (NPM closes after 90 s).
+  const stopHeartbeat = startWsHeartbeat(app.websocketServer, appOpts.wsHeartbeatMs);
+  app.addHook('onClose', async () => stopHeartbeat());
   await app.register(problemRoutes, { roots: appOpts.problemRoots });
 
   const manager = new SessionManager({
@@ -89,6 +99,7 @@ export async function buildApp(opts: FastifyServerOptions = {}, appOpts: AppOpti
     createProvider: appOpts.agent?.createProvider,
     // Same container backend as the sessions (tests: the fake one).
     backend: appOpts.sessions?.backend,
+    detachGraceMs: appOpts.agent?.detachGraceMs,
   });
   await app.register(settingsRoutes, { ...appOpts.settings, dataDir: manager.dataDir });
 
