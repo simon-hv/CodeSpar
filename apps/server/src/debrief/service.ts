@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DebriefReport,
@@ -281,6 +281,8 @@ export class DebriefService {
         weight: weights[axis],
         score: entry?.score ?? 3,
         justification: entry?.justification ?? 'No justification provided.',
+        // Stored as written; the public projection screens it against the hidden data.
+        ...(entry?.publicJustification ? { publicJustification: entry.publicJustification } : {}),
       };
     });
     const overallScore =
@@ -387,6 +389,20 @@ export class DebriefService {
   ): Promise<PublicDebriefReport | null> {
     const problem = await this.manager.problemById(sessionId).catch(() => null);
     if (!problem) return null;
-    return publicReport(report, problem.manifest);
+    return publicReport(report, problem.manifest, await hiddenTestFiles(problem.dir));
+  }
+}
+
+/** Relative paths of `hidden/tests/**` files (screened out of public text); [] when absent. */
+async function hiddenTestFiles(problemDir: string): Promise<string[]> {
+  const root = path.join(problemDir, 'hidden', 'tests');
+  try {
+    const entries = await readdir(root, { recursive: true, withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)))
+      .sort();
+  } catch {
+    return [];
   }
 }

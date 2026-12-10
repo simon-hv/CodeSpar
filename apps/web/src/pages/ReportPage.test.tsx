@@ -48,8 +48,18 @@ const baseScores = [
   { axis: 'time_management', weight: 0.1, score: 3, justification: 'Finished with time to spare.' },
 ];
 
-/** The public projection is structured-only: scores without justifications, no coach prose. */
-const publicScores = baseScores.map(({ axis, weight, score }) => ({ axis, weight, score }));
+/**
+ * The public projection carries screened spoiler-free justifications (never the detailed ones);
+ * the last axis has none (older report, or withheld by the server's screen).
+ */
+const publicScores = baseScores.map(({ axis, weight, score }, index) => ({
+  axis,
+  weight,
+  score,
+  ...(index < baseScores.length - 1
+    ? { justification: `Spoiler-free: process note for ${axis}.` }
+    : {}),
+}));
 
 const publicReport = (over: Partial<PublicDebriefReport> = {}): PublicDebriefReport =>
   ({
@@ -162,20 +172,16 @@ describe('ReportPage', () => {
     expect(await screen.findByText('Fixture problem')).toBeTruthy();
     expect(screen.getByText('Overall 4/5')).toBeTruthy();
     // Public projection: bug evidence is withheld (statuses only); the full report has it.
-    expect(screen.getByText('Details are available after revealing the solution.')).toBeTruthy();
-    expect(screen.queryByText('Fixed the off-by-one in the counter.')).toBeNull();
-    // Public projection: no coach prose at all — placeholders point at the reveal.
     expect(
-      screen.getAllByText('Justification is available after revealing the report.').length,
-    ).toBe(baseScores.length);
-    expect(
-      screen.getByText('The coach’s summary is available after revealing the report.'),
+      screen.getByText('Which bug it is and the coach’s evidence are under “Show solution”.'),
     ).toBeTruthy();
-    expect(
-      screen.getByText(
-        'The three improvements are part of the full report and appear after revealing the solution.',
-      ),
-    ).toBeTruthy();
+    // Spoiler-free justifications are visible without revealing; a missing one gets a clear
+    // fallback (not the old "available after revealing the report").
+    expect(screen.getByText('Spoiler-free: process note for debugging.')).toBeTruthy();
+    expect(screen.getAllByText(/No spoiler-free justification for this score/)).toHaveLength(1);
+    expect(screen.queryByText(/Justification is available after revealing/)).toBeNull();
+    expect(screen.getByText(/The coach’s summary refers to the hidden acceptance/)).toBeTruthy();
+    expect(screen.getByText(/three improvements for next time can mention/)).toBeTruthy();
     expect(screen.getByText('Debugging')).toBeTruthy();
     // Public projection: the deterministic timeline, not the coach's.
     expect(
@@ -200,9 +206,10 @@ describe('ReportPage', () => {
     expect(screen.queryByText('src/a.ts:12')).toBeNull();
     expect(screen.queryByText('hidden acceptance one')).toBeNull();
     expect(screen.queryByText('CANARY_OUTPUT')).toBeNull();
-    expect(screen.getByText(/Hidden test output is hidden/)).toBeTruthy();
+    expect(screen.getByText(/The output includes the hidden tests/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show solution' }));
+    const toggle = screen.getByRole('button', { name: 'Show solution' });
+    fireEvent.click(toggle);
 
     await waitFor(() => expect(mocks.reportWithSolution).toHaveBeenCalledWith('0123456789abcdef'));
     expect(await screen.findByText('deadbeef-bug-a')).toBeTruthy();
@@ -210,20 +217,56 @@ describe('ReportPage', () => {
     expect(screen.getByText('hidden acceptance one')).toBeTruthy();
     expect(screen.getByText(/CANARY_OUTPUT/)).toBeTruthy();
     expect(screen.getByText(/Interviewer notes CANARY/)).toBeTruthy();
-    // Revealed: the full report's coach prose, matching `?reveal=1`.
-    expect(
-      screen.getByText('Reproduced the failure, formed a hypothesis, then verified the fix.'),
-    ).toBeTruthy();
+    // Revealed: the full report's coach prose, matching `?reveal=1` (checked in the panel below).
     expect(screen.getByText('Full timeline: explored the code.')).toBeTruthy();
     expect(screen.getByText('Full improvement one.')).toBeTruthy();
-    expect(
-      screen.getByText('Full bug evidence: fixed the off-by-one after reproducing it.'),
-    ).toBeTruthy();
     expect(
       screen.getByText('Full feature summary: added the summary command and its tests.'),
     ).toBeTruthy();
     expect(screen.queryByText('[redacted]')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Hide solution' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Hide solution' })).toBe(toggle);
+
+    // No jump: everything revealed lives in the panel AFTER the toggle; the public sections
+    // above it are unchanged (same spoiler-free text, same fallback).
+    const panel = document.getElementById('report-reveal');
+    if (!panel) throw new Error('expected the reveal panel');
+    expect(toggle.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const revealed of [
+      'Reproduced the failure, formed a hypothesis, then verified the fix.',
+      'Full bug evidence: fixed the off-by-one after reproducing it.',
+      'Full timeline: explored the code.',
+      'Full improvement one.',
+      'deadbeef-bug-a',
+    ]) {
+      expect(panel.textContent).toContain(revealed);
+    }
+    expect(screen.getByText('Spoiler-free: process note for debugging.')).toBeTruthy();
+    expect(screen.getAllByText(/No spoiler-free justification for this score/)).toHaveLength(1);
+    expect(
+      screen.getByText('Which bug it is and the coach’s evidence are under “Show solution”.'),
+    ).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', { name: 'Show solution' })).toBe(toggle);
+    expect(document.getElementById('report-reveal')).toBeNull();
+  });
+
+  it('explains once when a stored report predates spoiler-free justifications', async () => {
+    mocks.report.mockResolvedValue(
+      publicReport({
+        scores: baseScores.map(({ axis, weight, score }) => ({
+          axis,
+          weight,
+          score,
+        })) as PublicDebriefReport['scores'],
+      }),
+    );
+    renderWithClient(<ReportPage sessionId="0123456789abcdef" />);
+    expect(
+      await screen.findByText(/This report predates spoiler-free justifications/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/No spoiler-free justification for this score/)).toBeNull();
+    expect(screen.queryByText(/Justification is available after revealing/)).toBeNull();
   });
 
   it('shows the unavailable state when the coach could not produce a report', async () => {
