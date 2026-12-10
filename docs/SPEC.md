@@ -187,6 +187,17 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   valid (max N rounds) → save to `data/problems/<slug>/`.
 - Exposed as a CLI (`pnpm generate --offer <url|file>`) and a UI form (job runs on the server,
   progress streamed). Generation never shows the bugs to the user in the UI.
+- Jobs (one at a time) live in server memory: `GET /api/generate/jobs` lists running + recently
+  finished jobs (24 h, last 10) with public fields only (status, inputs echo — a pasted offer
+  as its length —, title, problemId; no events). `GET /api/generate/jobs/:id/events` (SSE)
+  replays the job's past events then streams live; events carry `id: <index>` so a
+  reconnect with `Last-Event-ID` resumes without duplicates; a `ping` event every 15 s lets
+  the page detect a dead stream; open streams are ended on shutdown.
+- The Generate page survives a reload: it follows `/generate?job=<id>`, else the job stored
+  in localStorage (until its final result has been shown), else a job running on the server.
+  It restores the log, inputs summary, Cancel and the result link. A job the server no longer
+  knows (restart) shows a "gone" notice (or, for a stale stored id, just the form). The
+  status bar of the other pages shows "Generating a problem…" while a job runs.
 
 ## 9. Security
 

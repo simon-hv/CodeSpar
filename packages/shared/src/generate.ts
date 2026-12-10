@@ -107,14 +107,41 @@ export type GenerateJobStatus = z.infer<typeof GenerateJobStatus>;
 
 export const GenerateJobId = z.string().regex(/^[a-f0-9]{16}$/, 'invalid job id');
 
-/** `POST /api/generate` response, `GET /api/generate/jobs/:id` */
-export const GenerateJob = z.strictObject({
+/**
+ * What the user asked for, echoed back so a reloaded page can show it. A pasted offer is
+ * summarised by its length (the text itself is not sent back).
+ */
+export const GenerateJobInputs = z.strictObject({
+  source: z.enum(['url', 'text']),
+  offerUrl: z.string().optional(),
+  offerChars: z.number().int().optional(),
+  language: GeneratorLanguage.optional(),
+  difficulty: Difficulty.optional(),
+  durationMinutes: z.number().int().optional(),
+});
+export type GenerateJobInputs = z.infer<typeof GenerateJobInputs>;
+
+/** Job header without its event log (`GET /api/generate/jobs`). */
+export const GenerateJobSummary = z.strictObject({
   id: GenerateJobId,
   status: GenerateJobStatus,
   createdAt: z.string(),
-  events: z.array(GenerateEvent),
+  finishedAt: z.string().optional(),
+  inputs: GenerateJobInputs,
+  /** Problem title once known (`done`), else `company, product` from the offer analysis. */
+  title: z.string().optional(),
+  /** Set when the problem was saved under data/problems/<id>. */
+  problemId: ProblemId.optional(),
 });
+export type GenerateJobSummary = z.infer<typeof GenerateJobSummary>;
+
+/** `POST /api/generate` response, `GET /api/generate/jobs/:id` */
+export const GenerateJob = GenerateJobSummary.extend({ events: z.array(GenerateEvent) });
 export type GenerateJob = z.infer<typeof GenerateJob>;
 
 export const GenerateJobResponse = z.strictObject({ job: GenerateJob });
 export type GenerateJobResponse = z.infer<typeof GenerateJobResponse>;
+
+/** `GET /api/generate/jobs`: running + recently finished jobs, newest first. */
+export const GenerateJobList = z.strictObject({ jobs: z.array(GenerateJobSummary) });
+export type GenerateJobList = z.infer<typeof GenerateJobList>;
