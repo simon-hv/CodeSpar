@@ -8,6 +8,7 @@ import CssWorker from 'monaco-editor/language/css/css.worker?worker';
 import HtmlWorker from 'monaco-editor/language/html/html.worker?worker';
 import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
 import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
+import './monaco.css';
 import { PyWorkspace } from './lib/pyDefinitions';
 import { modelUri, workspacePathOf } from './lib/workspaceIndex';
 
