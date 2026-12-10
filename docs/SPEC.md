@@ -283,6 +283,20 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   5. Code quality of the final diff
   6. Time management
   Plus 3 concrete things to do better next time. Reports kept in a Sessions history page.
+- **Report page (public vs revealed)**: by default the browser gets the public projection
+  (`GET /api/sessions/:id/report`): scores/weights, fix and feature statuses, visible test
+  output, graded exit code, a deterministic timeline — and, per axis, a **spoiler-free
+  justification**. The coach writes two texts per score: `justification` (detailed, may name
+  bugs/files) and `publicJustification` (process only: how the candidate worked, never what or
+  where the bugs are). The server exposes `publicJustification` only if it contains no hidden
+  literal (bug ids, locations and their file/function names + inflections, symptoms, hints,
+  acceptance lines, solution/notes lines, hidden test file names; case-insensitive) and nothing
+  code-like (backticks, file names, paths); otherwise it is withheld whole, never partially
+  redacted. Reports stored before this existed show a fallback line pointing at "Show
+  solution". Everything else coach-written (bug evidence, feature summary, coach timeline,
+  improvements, detailed justifications) plus ids/locations, acceptance, hidden-test output,
+  solution and notes appears only after **Show solution** (`?reveal=1`), in one panel rendered
+  below the toggle: nothing above the toggle changes on reveal/hide, so the page doesn't jump.
 
 ## 8. Problem generator
 

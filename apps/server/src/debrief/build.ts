@@ -7,8 +7,9 @@ import type { ProcessSnapshot } from '../coach/context.js';
  * The public projection of a report. Everything hidden (bug ids/locations/symptoms/hints, the
  * hidden acceptance criteria, the reference solution, interviewer notes and hidden-test output)
  * is dropped; bug evidence is withheld entirely because free text can paraphrase a hidden
- * location/symptom. Any leftover occurrence of a hidden literal or its path/function components
- * in public text is redacted — so a careless coach reply cannot leak through the report page.
+ * location/symptom. The only coach prose that may go public is each score's spoiler-free
+ * `publicJustification`, and only after `screenPublicText` finds no hidden literal (or its
+ * path/function components) and nothing code-like in it — otherwise it is withheld whole.
  */
 
 function clock(iso: string): string {
@@ -78,6 +79,9 @@ function locationComponents(location: string): string[] {
     const name = raw.trim();
     if (/^[A-Za-z_$][\w$]*$/.test(name) && name.length >= 4) {
       for (const variant of identifierVariants(name)) out.add(variant);
+    } else if (/^[A-Za-z_$][\w$]*$/.test(name) && name.length >= 2) {
+      // Short names ("add") only match as whole words in a code-like context.
+      out.add(name);
     }
   }
   return [...out];
@@ -91,11 +95,14 @@ export function hiddenLiterals(
   hiddenTestFiles: string[] = [],
 ): string[] {
   const literals = new Set<string>();
-  const add = (value: string | undefined, min = 4) => {
+  const add = (value: string | undefined, min = 4, diff = false) => {
     if (!value) return;
     for (const line of value.split('\n')) {
       const trimmed = line.trim();
       if (trimmed.length >= min) literals.add(trimmed);
+      // A patch line quoted in prose loses its +/- marker: "+  return n * 2;" → "return n * 2;".
+      const body = diff ? trimmed.replace(/^[+-]\s*/, '') : trimmed;
+      if (body !== trimmed && body.length >= min) literals.add(body);
     }
   };
   for (const bug of problem.bugs) {
@@ -105,7 +112,7 @@ export function hiddenLiterals(
     for (const hint of bug.hints) add(hint, 8);
   }
   for (const line of problem.feature?.acceptance ?? []) add(line, 8);
-  add(solution, 12);
+  add(solution, 12, true);
   add(notes, 12);
   for (const file of hiddenTestFiles) {
     literals.add(file);
@@ -150,6 +157,36 @@ export function redactText(text: string, literals: string[]): string {
     out = out.split(literal).join('[redacted]');
   }
   return redactShortIdentifiers(out, literals);
+}
+
+/**
+ * Code-like content a spoiler-free sentence never needs: backticks/fences, file names with a
+ * source/config extension and workspace-style paths. Conservative on purpose (it also rejects
+ * e.g. "Node.js"): a rejected justification is only withheld, never leaked.
+ */
+const CODE_LIKE =
+  /`|\b[\w-]+\.(?:py|pyi|js|mjs|cjs|jsx|ts|tsx|go|rs|java|kt|rb|php|cs|cpp|cc|c|h|hpp|swift|scala|sql|sh|json|ya?ml|toml|ini|cfg|md|txt|html|css|patch|diff)\b|\b(?:src|lib|app|tests?|hidden|pkg|cmd|internal)\/[\w.-]/i;
+
+const MAX_PUBLIC_JUSTIFICATION = 600;
+
+/**
+ * Screens a spoiler-free coach sentence before it may enter the public projection. Returns the
+ * trimmed text, or `undefined` when it contains ANY hidden literal (case-insensitive; bug ids,
+ * locations and their file/function components + inflections, symptoms, hints, acceptance,
+ * solution/notes lines, hidden test file names), a short hidden identifier in a code-like
+ * context, or code-like content. The whole sentence is withheld rather than partially redacted:
+ * "[redacted]" next to the remaining words would itself hint at the hidden data.
+ */
+export function screenPublicText(text: string, literals: string[]): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > MAX_PUBLIC_JUSTIFICATION) return undefined;
+  if (CODE_LIKE.test(trimmed)) return undefined;
+  const lower = trimmed.toLowerCase();
+  for (const literal of literals) {
+    if (literal.length >= 4 && lower.includes(literal.toLowerCase())) return undefined;
+  }
+  if (redactShortIdentifiers(trimmed, literals) !== trimmed) return undefined;
+  return trimmed;
 }
 
 export function publicTests(tests: DebriefTests): PublicDebriefReport['tests'] {
@@ -231,28 +268,45 @@ export function publicTimeline(report: DebriefReport): string[] {
 }
 
 /**
- * Public report for the candidate: structured facts only.
+ * Public report for the candidate: structured facts plus screened spoiler-free justifications.
  *
- * Every coach-authored free-text field (score justifications, the feature summary, the timeline,
- * the improvements) and the bug evidence is withheld, because free text can paraphrase hidden
- * symptoms/locations and no text filter can guarantee otherwise. They appear only in the full
- * report behind "Show solution". What remains public is already public by construction: the
- * axis scores/weights, the fix statuses, the feature status, the visible test results, the
- * graded run's exit code (without its output) and the deterministic timeline.
+ * The coach-authored detailed prose (detailed score justifications, the feature summary, the
+ * timeline, the improvements) and the bug evidence is withheld, because it is written with the
+ * hidden data in view and free text can paraphrase hidden symptoms/locations. It appears only in
+ * the full report behind "Show solution". Each score's `publicJustification` — written by the
+ * coach under explicit no-spoiler rules — is exposed as `justification` only if it passes
+ * `screenPublicText` against every hidden literal; otherwise it is withheld (as it is for reports
+ * written before the field existed). The rest is public by construction: axis scores/weights,
+ * fix statuses, feature status, visible test results, the graded run's exit code (without its
+ * output) and the deterministic timeline.
  */
 export function publicReport(
   report: DebriefReport,
-  // Kept in the signature for callers/tests that resolve the problem alongside the report.
-  _problem: ProblemManifest,
+  problem: ProblemManifest,
+  /** Workspace-relative names of the problem's hidden test files (screened like other literals). */
+  hiddenTestFiles: string[] = [],
 ): PublicDebriefReport {
   if (report.status === 'unavailable') {
-    return unavailableReport(report, _problem, report.timeline);
+    return unavailableReport(report, problem, report.timeline);
   }
-  const scores = (report.scores ?? []).map((score) => ({
-    axis: score.axis,
-    weight: score.weight,
-    score: score.score,
-  }));
+  const literals = hiddenLiterals(
+    problem,
+    report.reveal?.solution ?? '',
+    report.reveal?.notes ?? '',
+    hiddenTestFiles,
+  );
+  const scores = (report.scores ?? []).map((score) => {
+    const justification =
+      score.publicJustification === undefined
+        ? undefined
+        : screenPublicText(score.publicJustification, literals);
+    return {
+      axis: score.axis,
+      weight: score.weight,
+      score: score.score,
+      ...(justification ? { justification } : {}),
+    };
+  });
   return PublicDebriefReport.parse({
     schemaVersion: 1,
     status: 'complete',

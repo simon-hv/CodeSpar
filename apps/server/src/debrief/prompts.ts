@@ -38,7 +38,7 @@ const OUTPUT_SHAPE = `{
   "feature": { "status": "implemented" | "partially_implemented" | "not_implemented" | "not_applicable", "summary": "<one sentence>" },
   "timeline": ["<highlight 1>", "<highlight 2>", "..."],
   "scores": [
-    { "axis": "understanding", "score": 1, "justification": "<why, specific to this session>" },
+    { "axis": "understanding", "score": 1, "justification": "<why, specific to this session>", "publicJustification": "<the same verdict without spoilers: process only, see PUBLIC JUSTIFICATION RULES>" },
     ... one entry for each of the six axes, exactly once ...
   ],
   "improvements": ["<concrete thing to do better next time>", "... exactly three ..."]
@@ -66,6 +66,19 @@ export function buildDebriefSystemPrompt(): string {
     '  better" boilerplate).',
     '- Scores are integers 1–5 (1 = poor, 5 = excellent). Justify each with something that happened',
     '  in this session; the weighted overall is computed by the server, so do not include it.',
+    '',
+    'PUBLIC JUSTIFICATION RULES (`publicJustification`, one per score):',
+    '- The candidate reads it BEFORE choosing to see the solution, and may retry the problem. It',
+    '  must explain the score without spoiling anything: describe HOW they worked (read the brief,',
+    '  explored before editing, reproduced a failure, ran tests, reviewed agent diffs, pacing,',
+    '  size/readability of their diff) — never WHAT the bugs or hidden requirements are.',
+    '- Never mention a bug id, file name, path, function/method name, symptom, failing input,',
+    '  hidden test, acceptance criterion, root cause, fix, or anything from the interviewer notes',
+    '  or reference solution. Say "one of the bugs" or "the failing behaviour", not which one.',
+    '- One or two sentences of plain prose, no code, no quotes from the code. If the score cannot',
+    '  be explained without a spoiler, describe the process gap only.',
+    '- The server drops any publicJustification that contains hidden data; `justification` keeps',
+    '  the detailed version and is shown only after the candidate reveals the solution.',
   ].join('\n');
 }
 
