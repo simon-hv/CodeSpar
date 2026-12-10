@@ -98,3 +98,29 @@ export const OpenRouterModelsResponse = z.strictObject({
   models: z.array(OpenRouterModel),
 });
 export type OpenRouterModelsResponse = z.infer<typeof OpenRouterModelsResponse>;
+
+/** Providers whose model list comes from `GET /api/settings/models`. */
+export const AnthropicProviderKind = z.enum(['claude-subscription', 'anthropic-api']);
+export type AnthropicProviderKind = z.infer<typeof AnthropicProviderKind>;
+
+/** One entry of `GET /api/settings/models?provider=…`. */
+export const ProviderModel = z.strictObject({
+  /** What goes into settings `model` (a CLI alias like `sonnet`, or a full model id). */
+  id: z.string().min(1),
+  displayName: z.string(),
+  description: z.string().optional(),
+});
+export type ProviderModel = z.infer<typeof ProviderModel>;
+
+export const ProviderModelsResponse = z.strictObject({
+  provider: AnthropicProviderKind,
+  /** Never contains `default` (the form always offers it first). */
+  models: z.array(ProviderModel),
+  /** What `default` runs, when the provider tells us (e.g. `Opus 5.5`). */
+  defaultLabel: z.string().optional(),
+  /** `live` = listed by the CLI / API; `fallback` = static list (reason in `error`). */
+  source: z.enum(['live', 'fallback']),
+  /** Why the live list is unavailable (scrubbed of keys). */
+  error: z.string().optional(),
+});
+export type ProviderModelsResponse = z.infer<typeof ProviderModelsResponse>;

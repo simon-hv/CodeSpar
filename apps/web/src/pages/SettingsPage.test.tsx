@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type {
+  AnthropicProviderKind,
   OpenRouterModelsResponse,
+  ProviderModelsResponse,
   SessionListResponse,
   SettingsStatus,
   SettingsTestRequest,
@@ -21,6 +23,10 @@ const mocks = vi.hoisted(() => ({
   testSettings: vi.fn<(input: SettingsTestRequest) => Promise<SettingsTestResult>>(),
   settingsStatus: vi.fn<() => Promise<SettingsStatus>>(),
   openrouterModels: vi.fn<() => Promise<OpenRouterModelsResponse>>(),
+  providerModels:
+    vi.fn<
+      (provider: AnthropicProviderKind, refresh?: boolean) => Promise<ProviderModelsResponse>
+    >(),
 }));
 
 vi.mock('../lib/api', () => ({ api: mocks }));
@@ -47,6 +53,27 @@ beforeEach(() => {
     model: 'default',
     ready: true,
   });
+  mocks.providerModels.mockImplementation((provider) =>
+    Promise.resolve(
+      provider === 'claude-subscription'
+        ? {
+            provider,
+            source: 'live',
+            defaultLabel: 'Opus 9',
+            models: [
+              { id: 'opus', displayName: 'Opus 9', description: '→ claude-opus-9 · Complex work' },
+              { id: 'claude-sonnet-8', displayName: 'Sonnet 8' },
+            ],
+          }
+        : {
+            provider,
+            source: 'fallback',
+            defaultLabel: 'claude-sonnet-5',
+            error: 'No Anthropic API key stored: save one to list its models.',
+            models: [{ id: 'claude-sonnet-5', displayName: 'Claude Sonnet 5' }],
+          },
+    ),
+  );
   mocks.openrouterModels.mockResolvedValue({
     models: [
       { id: 'anthropic/claude-sonnet-5.5', name: 'Anthropic: Claude Sonnet 5.5' },
@@ -118,6 +145,10 @@ describe('SettingsPage', () => {
     );
     renderWithClient(<SettingsPage />);
     const model = await screen.findByLabelText('Model');
+    await screen.findByRole('option', { name: /Claude Sonnet 5/ });
+    expect((await screen.findByTestId('models-fallback')).textContent).toContain(
+      'No Anthropic API key stored',
+    );
     fireEvent.change(model, { target: { value: 'claude-sonnet-5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mocks.saveSettings).toHaveBeenCalled());
@@ -125,6 +156,47 @@ describe('SettingsPage', () => {
       provider: 'anthropic-api',
       model: 'claude-sonnet-5',
     });
+  });
+
+  it('subscription: dropdown of the CLI models, with an "Other…" free-text escape', async () => {
+    mocks.saveSettings.mockResolvedValue(view({ model: 'claude-fable-1' }));
+    renderWithClient(<SettingsPage />);
+    const model = (await screen.findByLabelText('Model')) as HTMLSelectElement;
+    expect(mocks.providerModels).toHaveBeenCalledWith('claude-subscription');
+    await screen.findByRole('option', { name: 'Opus 9 — opus' });
+    expect(
+      within(model)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['default — Opus 9', 'Opus 9 — opus', 'Sonnet 8 — claude-sonnet-8', 'Other…']);
+    expect(model.value).toBe('default');
+
+    fireEvent.change(model, { target: { value: 'opus' } });
+    expect(screen.getByTestId('model-description').textContent).toContain('claude-opus-9');
+    expect(screen.queryByLabelText('Custom model id')).toBeNull();
+
+    fireEvent.change(model, { target: { value: '__other__' } });
+    const custom = screen.getByLabelText('Custom model id');
+    fireEvent.change(custom, { target: { value: 'claude-fable-1' } });
+    expect(model.value).toBe('__other__');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mocks.saveSettings).toHaveBeenCalled());
+    expect(mocks.saveSettings.mock.calls[0]?.[0]).toEqual({
+      provider: 'claude-subscription',
+      model: 'claude-fable-1',
+    });
+  });
+
+  it('subscription: a stored model outside the list shows under "Other…"', async () => {
+    mocks.settings.mockResolvedValue(view({ model: 'claude-custom-7' }));
+    renderWithClient(<SettingsPage />);
+    await screen.findByRole('option', { name: 'Opus 9 — opus' });
+    await waitFor(() =>
+      expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('__other__'),
+    );
+    expect((screen.getByLabelText('Custom model id') as HTMLInputElement).value).toBe(
+      'claude-custom-7',
+    );
   });
 });
 

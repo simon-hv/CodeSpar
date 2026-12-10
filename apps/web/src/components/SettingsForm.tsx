@@ -1,14 +1,15 @@
 import type {
+  AnthropicProviderKind,
   LlmProviderKind,
   OpenRouterModel,
   SettingsTestRequest,
   SettingsUpdate,
   SettingsView,
 } from '@mock-coding/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useMemo, useState } from 'react';
 import { api } from '../lib/api';
-import { MODEL_PRESETS, PROVIDERS, useInvalidateSettings } from '../lib/providers';
+import { PROVIDER_MODELS_KEY, PROVIDERS, useInvalidateSettings } from '../lib/providers';
 import { ui } from './buttonStyles';
 
 /** The OpenRouter default when the model is `default` (mirrors the server constant). */
@@ -167,26 +168,13 @@ export function SettingsForm({ view: initialView, onSaved, compact = false }: Se
         {draft.provider === 'openrouter' ? (
           <OpenRouterModelPicker inputId={`${ids}-model`} value={model} onChange={setModel} />
         ) : (
-          <>
-            <input
-              id={`${ids}-model`}
-              value={model}
-              list={`${ids}-models`}
-              onChange={(e) => setModel(e.target.value)}
-              className={`${ui.field} max-w-[420px] font-mono text-xs`}
-              spellCheck={false}
-            />
-            <datalist id={`${ids}-models`}>
-              {MODEL_PRESETS[draft.provider].map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
-            <span className="text-xs text-ide-muted">
-              {draft.provider === 'claude-subscription'
-                ? '“default” lets the `claude` CLI pick; sonnet / opus / haiku are CLI aliases.'
-                : '“default” = claude-sonnet-5. Any Anthropic model id works.'}
-            </span>
-          </>
+          <AnthropicModelPicker
+            key={draft.provider}
+            provider={draft.provider}
+            inputId={`${ids}-model`}
+            value={model}
+            onChange={setModel}
+          />
         )}
         <span className="text-xs text-ide-muted">
           One model for everything: the agent, the coach, the debrief and the problem generator.
@@ -300,6 +288,137 @@ function KeyField(props: {
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+const OTHER = '__other__';
+
+/**
+ * Dropdown of the models the Anthropic provider can use (server: `GET /api/settings/models`):
+ * `default` first, the live list (or a static fallback, with the reason), then "Other…" which
+ * reveals a free-text model id.
+ */
+function AnthropicModelPicker({
+  provider,
+  inputId,
+  value,
+  onChange,
+}: {
+  provider: AnthropicProviderKind;
+  inputId: string;
+  value: string;
+  onChange: (model: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const queryKey = [...PROVIDER_MODELS_KEY, provider];
+  const models = useQuery({
+    queryKey,
+    queryFn: () => api.providerModels(provider),
+    staleTime: 10 * 60_000,
+  });
+  const [custom, setCustom] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+
+  const list = models.data?.models ?? [];
+  const known = value === 'default' || list.some((m) => m.id === value);
+  const other = custom || (models.data !== undefined && !known);
+  const selected = list.find((m) => m.id === value);
+  const defaultLabel =
+    models.data?.defaultLabel ??
+    (provider === 'claude-subscription' ? 'the `claude` CLI default' : undefined);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      queryClient.setQueryData(queryKey, await api.providerModels(provider, true));
+    } catch (err) {
+      setRefreshError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  return (
+    <div className="flex max-w-[640px] flex-col gap-1.5">
+      <div className="flex gap-2">
+        <select
+          id={inputId}
+          value={other ? OTHER : value}
+          onChange={(e) => {
+            if (e.target.value === OTHER) {
+              setCustom(true);
+              if (value === 'default') onChange('');
+            } else {
+              setCustom(false);
+              onChange(e.target.value);
+            }
+          }}
+          className={`${ui.field} min-w-0 flex-1 font-mono text-xs`}
+        >
+          <option value="default">default{defaultLabel ? ` — ${defaultLabel}` : ''}</option>
+          {/* Keeps the stored value selectable while the list loads. */}
+          {!models.data && !known && <option value={value}>{value}</option>}
+          {list.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.displayName && m.displayName !== m.id ? `${m.displayName} — ${m.id}` : m.id}
+            </option>
+          ))}
+          <option value={OTHER}>Other…</option>
+        </select>
+        <button
+          type="button"
+          className={ui.secondary}
+          onClick={() => void refresh()}
+          disabled={refreshing || models.isFetching}
+          title={
+            provider === 'claude-subscription'
+              ? 'Ask the `claude` CLI again for the models of this login'
+              : 'Reload the model list from the Anthropic API (stored key)'
+          }
+        >
+          {refreshing || models.isFetching ? 'Loading…' : 'Refresh'}
+        </button>
+      </div>
+      {other && (
+        <input
+          aria-label="Custom model id"
+          value={value}
+          placeholder={provider === 'claude-subscription' ? 'e.g. sonnet' : 'e.g. claude-sonnet-5'}
+          onChange={(e) => onChange(e.target.value)}
+          className={`${ui.field} font-mono text-xs`}
+          spellCheck={false}
+          autoFocus={custom}
+        />
+      )}
+      {selected?.description && (
+        <span className="text-xs text-ide-muted" data-testid="model-description">
+          {selected.description}
+        </span>
+      )}
+      {models.isPending && <span className="text-xs text-ide-muted">Loading models…</span>}
+      {models.isError && (
+        <p role="alert" className="text-xs text-ide-error">
+          Could not load the model list: {models.error.message}
+        </p>
+      )}
+      {refreshError && (
+        <p role="alert" className="text-xs text-ide-error">
+          Could not refresh the model list: {refreshError}
+        </p>
+      )}
+      {models.data?.source === 'fallback' && (
+        <p className="text-xs leading-normal text-ide-warn" data-testid="models-fallback">
+          Showing a built-in list. {models.data.error}
+        </p>
+      )}
+      <span className="text-xs text-ide-muted">
+        {provider === 'claude-subscription'
+          ? '“default” lets the `claude` CLI pick; opus / sonnet / haiku are CLI aliases that follow the latest version.'
+          : `“default” = ${models.data?.defaultLabel ?? 'claude-sonnet-5'}. “Other…” accepts any Anthropic model id.`}
+      </span>
     </div>
   );
 }
