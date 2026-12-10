@@ -2,11 +2,11 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { ITerminalOptions } from '@xterm/xterm';
 
 export const XTERM_OPTIONS: ITerminalOptions = {
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  fontFamily: "'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace",
   fontSize: 12,
   scrollback: 5000,
   theme: {
-    background: '#1e1e1e',
+    background: '#181818',
     foreground: '#cccccc',
     cursor: '#cccccc',
     selectionBackground: '#264f78',

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { navigate } from '../lib/router';
+import { Brand } from './AppShell';
 
 const buttonBase =
   'rounded px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40';
@@ -27,16 +27,7 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="flex h-10 shrink-0 items-center gap-4 border-b border-ide-border bg-ide-bar px-4">
-      <a
-        href="/"
-        onClick={(e) => {
-          e.preventDefault();
-          navigate('/');
-        }}
-        className="text-sm font-semibold text-white hover:underline"
-      >
-        mock-coding
-      </a>
+      <Brand />
       <span className="text-ide-muted">·</span>
       <h1 className="truncate text-sm text-ide-text" data-testid="problem-title">
         {title}

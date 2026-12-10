@@ -161,6 +161,7 @@ export function EditorPane(props: EditorPaneProps) {
             onChange={(value) => props.onChange(tab.path, value ?? '')}
             options={{
               fontSize: 13,
+              fontFamily: "'JetBrains Mono Variable', ui-monospace, Menlo, monospace",
               minimap: { enabled: false },
               automaticLayout: true,
               scrollBeyondLastLine: false,
