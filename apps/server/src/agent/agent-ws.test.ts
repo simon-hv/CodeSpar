@@ -494,6 +494,91 @@ describe('agent panel over WebSocket', () => {
   });
 });
 
+describe('new conversation (reset)', () => {
+  const transcript = (dir: string) => path.join(dir, 'agent-session.json');
+  const seqOf = (m: ClientMessage) => ('seq' in m ? (m.seq ?? 0) : 0);
+  const exists = (file: string) =>
+    readFile(file, 'utf8').then(
+      () => true,
+      () => false,
+    );
+
+  it('clears the provider transcript, logs it, clears every tab and keeps mode/auto-accept', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    const other = await connect(id);
+    behavior = async (input) => {
+      input.host.emit({ type: 'text', delta: 'answer' });
+    };
+    try {
+      const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
+      if (ready.type !== 'ready') throw new Error('expected ready');
+      conn.send({ type: 'set_mode', mode: 'chat' });
+      conn.send({ type: 'set_auto_accept', edits: true });
+      await waitFor(conn.messages, (m) => m.type === 'auto_accept');
+      conn.send({ type: 'prompt', text: 'First question' });
+      const firstEnd = await waitFor(conn.messages, (m) => m.type === 'turn_end');
+      // What the subscription provider stores to resume its Agent SDK session.
+      await writeFile(transcript(dir), JSON.stringify({ sessionId: 'sdk-session-1' }));
+
+      conn.send({ type: 'reset' });
+      const reset = await waitFor(other.messages, (m) => m.type === 'conversation_reset');
+      await waitFor(conn.messages, (m) => m.type === 'conversation_reset');
+      expect(seqOf(reset)).toBeGreaterThan(seqOf(firstEnd));
+      expect(await exists(transcript(dir))).toBe(false);
+
+      const events = await readEvents(dir);
+      expect(events.filter((e) => e.type === 'agent_conversation_reset')).toHaveLength(1);
+
+      // A reload after the reset: empty chat (nothing replayed), same mode and auto-accept.
+      const reload = await connect(id);
+      const again = await waitFor(reload.messages, (m) => m.type === 'ready');
+      await sleep(100);
+      expect(reload.messages.filter((m) => m.type !== 'ready')).toEqual([]);
+      expect(again.type === 'ready' && again.mode).toBe('chat');
+      expect(again.type === 'ready' && again.autoAccept).toEqual({ edits: true, commands: false });
+      reload.close();
+
+      // A socket resuming from before the reset gets it replayed, then the later turn.
+      conn.send({ type: 'prompt', text: 'Second question' });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end' && seqOf(m) !== seqOf(firstEnd));
+      const resumed = await connect(id, `?stream=${ready.stream}&since=${seqOf(firstEnd)}`);
+      await waitFor(resumed.messages, (m) => m.type === 'turn_end');
+      const types = resumed.messages.map((m) => m.type);
+      expect(types.indexOf('conversation_reset')).toBeGreaterThan(-1);
+      expect(types.indexOf('conversation_reset')).toBeLessThan(types.indexOf('text'));
+      resumed.close();
+    } finally {
+      conn.close();
+      other.close();
+    }
+  });
+
+  it('refuses a reset while a turn is running', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const gated = gatedBehavior();
+    behavior = gated.run;
+    await writeFile(transcript(dir), JSON.stringify({ sessionId: 'sdk-session-1' }));
+    const conn = await connect(id);
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      conn.send({ type: 'prompt', text: 'Explain the code' });
+      await waitFor(conn.messages, (m) => m.type === 'text');
+      conn.send({ type: 'reset' });
+      const error = await waitFor(conn.messages, (m) => m.type === 'error');
+      expect(error.type === 'error' && error.message).toMatch(/stop it/);
+      expect(conn.messages.some((m) => m.type === 'conversation_reset')).toBe(false);
+      expect(await exists(transcript(dir))).toBe(true);
+      gated.release();
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+      const events = await readEvents(dir);
+      expect(events.some((e) => e.type === 'agent_conversation_reset')).toBe(false);
+    } finally {
+      conn.close();
+    }
+  });
+});
+
 describe('agent socket resilience (heartbeat + resume)', () => {
   const texts = (messages: ClientMessage[]) =>
     messages.flatMap((m) => (m.type === 'text' ? [m.delta] : []));

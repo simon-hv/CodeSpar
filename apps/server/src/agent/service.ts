@@ -16,7 +16,7 @@ import { dockerBackend } from '../sessions/backend.js';
 import { SessionError, type SessionManager } from '../sessions/manager.js';
 import { readBrief } from '../problems/loader.js';
 import { buildSystemPrompt, buildUserPrompt } from './context.js';
-import { createProvider, type AgentProvider } from './provider.js';
+import { createProvider, resetProviderContext, type AgentProvider } from './provider.js';
 import { ApprovalHub, type AppliedEdit, type ToolHost } from './tools.js';
 import { readWorkspaceFileIfExists } from '../sessions/paths.js';
 import {
@@ -258,6 +258,33 @@ export class AgentService {
     this.appliedEdits.get(sessionId)?.delete(proposalId);
     await this.manager.logEvent(sessionId, { type: 'diff_reverted', proposalId, path: edit.path });
     this.emit(sessionId, { type: 'reverted', proposalId, ok: true });
+    return true;
+  }
+
+  /**
+   * "New conversation" (SPEC §6): clears the provider's cross-turn context (the Agent SDK
+   * transcript id on disk, so it also holds after a reload or a server restart), logs
+   * `agent_conversation_reset` and broadcasts a sequenced `conversation_reset` so every tab, and
+   * any socket resuming past it, clears its chat. Refused while a turn runs (stop it first).
+   * Mode and auto-accept are untouched.
+   */
+  async resetConversation(sessionId: string): Promise<boolean> {
+    if (this.turns.has(sessionId)) {
+      this.emit(sessionId, {
+        type: 'error',
+        message: 'The agent is still working; stop it before starting a new conversation.',
+        retryable: false,
+      });
+      return false;
+    }
+    try {
+      this.manager.agentRuntime(sessionId);
+    } catch {
+      return false;
+    }
+    await resetProviderContext({ sessionDir: path.join(this.manager.sessionsDir, sessionId) });
+    await this.manager.logEvent(sessionId, { type: 'agent_conversation_reset' });
+    this.emit(sessionId, { type: 'conversation_reset' });
     return true;
   }
 

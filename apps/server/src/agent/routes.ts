@@ -103,6 +103,8 @@ export async function agentRoutes(app: FastifyInstance, opts: AgentRoutesOptions
             .catch(() => undefined);
         else if (msg.type === 'revert')
           void service.revertEdit(sessionId, msg.proposalId).catch(() => undefined);
+        else if (msg.type === 'reset')
+          void service.resetConversation(sessionId).catch(() => undefined);
       });
 
       socket.on('close', (code: number, reason: Buffer) => {

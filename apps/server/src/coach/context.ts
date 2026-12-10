@@ -242,6 +242,8 @@ export function compactEvent(event: SessionEvent): string {
       }`;
     case 'agent_mode_changed':
       return `${time} agent_mode ${agentModeLabel(event.from)} -> ${agentModeLabel(event.to)}`;
+    case 'agent_conversation_reset':
+      return `${time} agent_conversation_reset (new conversation: earlier prompts forgotten)`;
     case 'agent_response':
       return `${time} agent_response (${event.text.length} chars)`;
     case 'agent_tool_call':
