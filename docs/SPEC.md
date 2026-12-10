@@ -121,6 +121,21 @@ Rules:
   5000 files, 3 s, lines searched up to 10 000 chars (`truncated: true` when hit). Same origin
   check; 409 while the workspace is sealed, re-checked after the search. The web debounces
   (300 ms); clicking a result opens the file and selects the match.
+- Go to definition (Ctrl/Cmd+click, F12, peek): the web loads the workspace's source files
+  (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs/.py/.pyi`, through the file API, ≤ 300 files,
+  ≤ 256 KB each, ≤ 4 MB total, in tree order) as background Monaco models at
+  `file:///workspace/<path>`, shared with the tabs (closed files follow the disk via the
+  watcher, open ones their buffer; all disposed when the session page unmounts). A definition
+  in another file opens its tab with the range selected (Monaco editor opener).
+  - TS/JS: Monaco's TS worker (bundler resolution, `.ts` imports allowed, `allowJs`, eager
+    model sync). No `node_modules` in the browser: package symbols don't resolve and semantic
+    diagnostics stay off.
+  - Python: no language server (containers are offline, the images have no Node for
+    pyright); a client-side resolver over the loaded models handles imports (absolute,
+    relative, aliases, multi-line, package re-exports), `module.attr`, parameters/locals of
+    the enclosing function and file-level `def`/`class`/assignments, then falls back to every
+    `def`/`class` of that name (peek when several). No type inference (`self.x`,
+    `obj.method` use the name fallback).
 - Lifecycle: idle TTL + explicit End; on server start, reap orphan containers by label.
 - arm64 + 16 KB pages: use official `node`/`python` images (no jemalloc-based images).
 

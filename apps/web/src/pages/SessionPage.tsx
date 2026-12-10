@@ -18,7 +18,7 @@ import { CoachView } from '../components/CoachView';
 import type { BottomTab } from '../components/bottomTabs';
 import { dialogButton } from '../components/buttonStyles';
 import { Dialog } from '../components/Dialog';
-import { EditorPane, type EditorReveal } from '../components/EditorPane';
+import { EditorPane, type EditorLocation, type EditorReveal } from '../components/EditorPane';
 import { FileTree } from '../components/FileTree';
 import { OutputView, type OutputHandle } from '../components/OutputView';
 import { ResizeHandle } from '../components/ResizeHandle';
@@ -32,6 +32,7 @@ import { initialTabs, isDirty, tabsReducer } from '../lib/editorTabs';
 import { navigate } from '../lib/router';
 import type { TimerPhase } from '../lib/timer';
 import { useSessionSocket } from '../lib/useSessionSocket';
+import { useWorkspaceModels } from '../lib/useWorkspaceModels';
 
 const END_REASON_TEXT: Record<SessionEndReason, string> = {
   user: 'You ended the session.',
@@ -201,9 +202,17 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
         path,
         line: m.line,
         column: m.column,
-        length: m.length,
+        endColumn: m.column + m.length,
         seq: (prev?.seq ?? 0) + 1,
       }));
+    },
+    [openFile],
+  );
+  /** Go to definition in another file: open (or focus) its tab at the target range. */
+  const openLocation = useCallback(
+    (location: EditorLocation) => {
+      openFile(location.path);
+      setReveal((prev) => ({ ...location, seq: (prev?.seq ?? 0) + 1 }));
     },
     [openFile],
   );
@@ -224,6 +233,19 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
     (params: SearchParams, signal: AbortSignal) => api.search(sessionId, params, signal),
     [sessionId],
   );
+
+  // ---------------------------------------------------------------- go to definition index
+  const readFileContent = useCallback(
+    async (path: string) => (await api.readFile(sessionId, path)).content,
+    [sessionId],
+  );
+  const workspaceIndex = useWorkspaceModels({
+    entries: filesQuery.data?.entries,
+    live,
+    tabs: tabsState.tabs,
+    readFile: readFileContent,
+  });
+  const refreshIndexed = workspaceIndex.refresh;
 
   const anyDirty = tabsState.tabs.some(isDirty);
   useEffect(() => {
@@ -259,6 +281,8 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
           250,
         );
       }
+      // Closed files indexed for go-to-definition follow the disk.
+      if (msg.kind === 'changed' && !msg.isDir) void refreshIndexed(msg.path);
       // Open tabs: reload clean buffers, flag conflicts on dirty ones.
       const affected = tabsRef.current.tabs.filter(
         (t) => t.path === msg.path || t.path.startsWith(`${msg.path}/`),
@@ -277,7 +301,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
           .catch(() => undefined);
       }
     },
-    [queryClient, sessionId],
+    [queryClient, refreshIndexed, sessionId],
   );
   useSessionSocket(sessionId, live, onSocketMessage);
 
@@ -526,6 +550,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
                     dispatch({ type: 'resolveConflict', path, choice })
                   }
                   reveal={reveal}
+                  onOpenLocation={openLocation}
                 />
               </Panel>
               <ResizeHandle orientation="vertical" />
