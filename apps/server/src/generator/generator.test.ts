@@ -8,12 +8,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { ValidationReport } from '../problems/validate.js';
 import type { CompletionRequest } from '../llm/provider.js';
+import { BRIEF_SECTIONS, briefLeaks, briefStructureIssues } from './brief.js';
 import { calibrate } from './calibration.js';
 import { designIssues, ProblemDesign } from './design.js';
 import { extractJson, parseFileBlocks, safeRelPath } from './fileBlocks.js';
 import { htmlToText, offerTextFromHtml } from './offer.js';
 import { buildSolutionPatch, generateProblem, type GenerateEventInput } from './pipeline.js';
-import { CANARY, DESIGN, FakeProvider, OFFER_TEXT } from './testFixtures.js';
+import { docsPrompt } from './prompts.js';
+import { TEMPLATES } from './templates.js';
+import { BRIEF, CANARY, DESIGN, FakeProvider, OFFER_TEXT } from './testFixtures.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -264,7 +267,7 @@ Bug ${CANARY.bugId} breaks addCents.
 <<<FILE notes.md>>>
 interviewer notes
 <<<END FILE>>>`;
-          return '<<<FILE brief.md>>>\n# Invoice reminders\nSome customers report wrong totals.\n<<<END FILE>>>\n<<<FILE notes.md>>>\ninterviewer notes\n<<<END FILE>>>';
+          return `<<<FILE brief.md>>>\n${BRIEF}\n<<<END FILE>>>\n<<<FILE notes.md>>>\ninterviewer notes\n<<<END FILE>>>`;
         }
         return super.complete(req);
       }
@@ -287,6 +290,60 @@ interviewer notes
     );
     expect(brief).not.toContain(CANARY.bugId);
     expect(brief).toContain('wrong totals');
+  });
+
+  it('regenerates a brief that misses required sections, with the reasons as feedback', async () => {
+    class SloppyDocs extends FakeProvider {
+      docsPrompts: string[] = [];
+      override async complete(req: CompletionRequest): Promise<string> {
+        if (req.prompt.startsWith('Write the candidate brief')) {
+          this.docsPrompts.push(req.prompt);
+          const brief =
+            this.docsPrompts.length === 1
+              ? '# Invoice reminders\nFix the bugs and add a schedule.\n'
+              : BRIEF;
+          return `<<<FILE brief.md>>>\n${brief}\n<<<END FILE>>>\n<<<FILE notes.md>>>\nnotes\n<<<END FILE>>>`;
+        }
+        return super.complete(req);
+      }
+    }
+    const provider = new SloppyDocs();
+    const result = await generateProblem({
+      offer: { text: OFFER_TEXT },
+      provider,
+      root,
+      emit: () => undefined,
+      validate: async () => report(true),
+    });
+    expect(result.valid).toBe(true);
+    expect(provider.docsPrompts).toHaveLength(2);
+    expect(provider.docsPrompts[1]).toMatch(/does not follow the required skeleton/);
+    expect(provider.docsPrompts[1]).toContain('missing the "## Your tasks" section');
+  });
+
+  it('fails without saving when the brief never follows the structure', async () => {
+    class BadDocs extends FakeProvider {
+      docsCalls = 0;
+      override async complete(req: CompletionRequest): Promise<string> {
+        if (req.prompt.startsWith('Write the candidate brief')) {
+          this.docsCalls += 1;
+          return '<<<FILE brief.md>>>\n# Title\nDo stuff.\n<<<END FILE>>>\n<<<FILE notes.md>>>\nn\n<<<END FILE>>>';
+        }
+        return super.complete(req);
+      }
+    }
+    const provider = new BadDocs();
+    await expect(
+      generateProblem({
+        offer: { text: OFFER_TEXT },
+        provider,
+        root,
+        emit: () => undefined,
+        validate: async () => report(true),
+      }),
+    ).rejects.toThrow(/required structure after 3 attempts/);
+    expect(provider.docsCalls).toBe(3);
+    await expect(readdir(path.join(root, 'data', 'problems'))).rejects.toThrow();
   });
 
   it('gives up after maxRounds without saving', async () => {
@@ -314,5 +371,64 @@ interviewer notes
         validate: async () => report(true),
       }),
     ).rejects.toThrow(/could not extract enough text/);
+  });
+});
+
+describe('brief checks', () => {
+  const design = ProblemDesign.parse(DESIGN);
+  const opts = { minTasks: 3, testCommand: 'npm test' };
+
+  it('accepts the canonical skeleton', () => {
+    expect(briefStructureIssues(BRIEF, opts)).toEqual([]);
+    expect(briefLeaks(BRIEF, design, ['hidden-money.test.ts'])).toEqual([]);
+  });
+
+  it('asks the docs prompt for every required section', () => {
+    const prompt = docsPrompt(design, TEMPLATES.typescript!, 'src/money.ts', {});
+    for (const s of BRIEF_SECTIONS) {
+      expect(prompt).toContain(`## ${s.heading}`);
+      expect(briefStructureIssues(BRIEF, opts).join()).not.toContain(s.heading);
+    }
+    expect(prompt).toContain('### Task 3');
+  });
+
+  it('rejects missing or reordered sections, missing tasks, Done when and test command', () => {
+    const noConstraints = BRIEF.replace('## Constraints and AI usage', '## Rules');
+    expect(briefStructureIssues(noConstraints, opts).join()).toMatch(
+      /missing the "## Constraints and AI usage"/,
+    );
+    const swapped = BRIEF.replace('## Context', '## Tmp')
+      .replace("## What you're working on", '## Context')
+      .replace('## Tmp', "## What you're working on");
+    expect(briefStructureIssues(swapped, opts).join()).toMatch(/out of order/);
+    const twoTasks = BRIEF.replace(/### Task 3[\s\S]*?(?=## Open)/, '');
+    expect(briefStructureIssues(twoTasks, opts).join()).toMatch(/at least 3 numbered/);
+    const noDone = BRIEF.replace('**Done when:** each reminder is sent once.', '');
+    expect(briefStructureIssues(noDone, opts)).toEqual(['Task 2 has no "**Done when:**" line']);
+    const misnumbered = BRIEF.replace('### Task 3', '### Task 4');
+    expect(briefStructureIssues(misnumbered, opts).join()).toMatch(/numbered 1, 2, 3/);
+    expect(briefStructureIssues(BRIEF, { ...opts, testCommand: 'pytest' }).join()).toMatch(
+      /test command `pytest`/,
+    );
+    expect(briefStructureIssues(BRIEF.replace('# Invoice reminders\n', ''), opts)).toContain(
+      'missing the "# <title>" heading',
+    );
+  });
+
+  it('ignores headings inside code fences', () => {
+    const fenced = BRIEF.replace('## Your tasks', '```md\n## Your tasks\n```');
+    expect(briefStructureIssues(fenced, opts).join()).toMatch(/missing the "## Your tasks"/);
+  });
+
+  it('flags hidden data but allows deliberate ambiguity wording', () => {
+    const leak = (extra: string) =>
+      briefLeaks(`${BRIEF}\n${extra}\n`, design, ['hidden-money.test.ts']);
+    expect(leak(`See ${CANARY.bugId}.`).join()).toContain('bug id');
+    expect(leak(`Tip: ${CANARY.hint}`).join()).toContain('hint ladder');
+    expect(leak(`Cause: ${CANARY.mechanism} in money`).join()).toContain('mechanism');
+    expect(leak('The grader runs hidden-money.test.ts.').join()).toContain('hidden test file');
+    expect(leak('Two bugs were deliberately introduced.').join()).toContain('giveaway');
+    expect(leak('We planted a few issues.').join()).toContain('giveaway');
+    expect(leak('This rule is intentionally left open: ask questions.')).toEqual([]);
   });
 });

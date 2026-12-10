@@ -48,7 +48,8 @@ A problem is a folder. Seed problems live in `problems/<slug>/` (committed); gen
 ```
 <slug>/
   problem.yaml        manifest (schema in packages/shared)
-  brief.md            what the candidate sees: context, task, constraints (no bug list!)
+  brief.md            what the candidate sees: context, numbered tasks with "Done when",
+                      constraints, how to test (no bug list!) — generated layout in §8
   workspace/          starting code given to the candidate (bugs included)
   Dockerfile          optional; else `runtime.image` is used
   hidden/
@@ -187,6 +188,20 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   valid (max N rounds) → save to `data/problems/<slug>/`.
 - Exposed as a CLI (`pnpm generate --offer <url|file>`) and a UI form (job runs on the server,
   progress streamed). Generation never shows the bugs to the user in the UI.
+- **Brief structure** (`apps/server/src/generator/brief.ts`, prompt in `prompts.ts` docsPrompt):
+  `# <title>` then these `##` sections in order — `Context` (team, product, time budget, "not
+  expected to finish everything"), `What you're working on` (codebase tour), `Your tasks`
+  (`### Task 1 — …` numbered in order: one symptom-only support ticket per bug, the feature last
+  with its contract; every task ends with a `**Done when:**` line), optional `Open questions`
+  (only points the hidden tests do not check, flagged as left open on purpose: decide and state
+  the assumption), optional `Stretch (optional, not graded)`, `Constraints and AI usage`,
+  `How to run and test` (must give the test command), `What "done" looks like` (incl. the
+  end-of-session summary of what is unfinished or risky). The docs step rejects a brief that
+  misses a section/task/"Done when" or leaks hidden data (bug ids, hint wording, mechanisms,
+  hidden test file names, "planted"/"intentionally introduced" wording) and regenerates it with
+  the reasons as feedback (3 attempts, then the job fails; nothing is saved).
+- Calibration against real AI-assisted interview formats (sources, seniority × duration
+  table, brief template, planned generator changes): `docs/RESEARCH-real-interviews.md`.
 
 ## 9. Security
 
