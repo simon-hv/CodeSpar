@@ -188,7 +188,7 @@ function Scores({ data }: { data: AxisScores | undefined }) {
               <span className="flex-1 text-sm font-medium text-white">
                 {AXIS_LABELS[score.axis] ?? score.axis}
               </span>
-              {scorePill(score.score)}
+              <span className={scorePill(score.score)}>{score.score}/5</span>
               <span className="text-xs text-ide-muted">{Math.round(score.weight * 100)}%</span>
             </div>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ide-panel">
