@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { TOOL_DESCRIPTIONS, TOOL_NAMES, executeTool, toolInputSchema } from './tools.js';
+import { TOOL_DESCRIPTIONS, executeTool, toolInputSchema, toolsForMode } from './tools.js';
 import type { AgentProvider, AgentTurnInput, AgentTurnResult } from './provider.js';
 
 const MAX_HOPS = 24;
@@ -24,7 +24,7 @@ export function createApiKeyProvider(apiKey: string, model: string): AgentProvid
       let stopReason = 'end_turn';
 
       for (let hop = 0; hop < MAX_HOPS; hop++) {
-        const tools = TOOL_NAMES.map((name) => ({
+        const tools = toolsForMode(input.host.mode).map((name) => ({
           name,
           description: TOOL_DESCRIPTIONS[name],
           input_schema: toolInputSchema(name),

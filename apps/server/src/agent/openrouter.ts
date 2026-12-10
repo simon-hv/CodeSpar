@@ -1,5 +1,5 @@
 import { chatCompletion, type ChatMessage, type OpenRouterOptions } from '../llm/openrouter.js';
-import { TOOL_DESCRIPTIONS, TOOL_NAMES, executeTool, toolInputSchema } from './tools.js';
+import { TOOL_DESCRIPTIONS, executeTool, toolInputSchema, toolsForMode } from './tools.js';
 import type { AgentProvider, AgentTurnInput, AgentTurnResult } from './provider.js';
 
 const MAX_HOPS = 24;
@@ -11,15 +11,14 @@ const MAX_HOPS = 24;
  * result goes back as a `tool` message.
  */
 export function createOpenRouterAgentProvider(opts: OpenRouterOptions): AgentProvider {
-  const tools = TOOL_NAMES.map((name) => ({
-    name,
-    description: TOOL_DESCRIPTIONS[name],
-    parameters: toolInputSchema(name),
-  }));
-
   return {
     id: 'openrouter',
     async streamTurn(input: AgentTurnInput): Promise<AgentTurnResult> {
+      const tools = toolsForMode(input.host.mode).map((name) => ({
+        name,
+        description: TOOL_DESCRIPTIONS[name],
+        parameters: toolInputSchema(name),
+      }));
       const messages: ChatMessage[] = [{ role: 'user', content: input.prompt }];
       let text = '';
 

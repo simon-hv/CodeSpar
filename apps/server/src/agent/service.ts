@@ -1,13 +1,22 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import type { AgentServerMessage, OpenFileContext, Settings } from '@mock-coding/shared';
+import {
+  AUTO_ACCEPT_OFF,
+  clampAgentMode,
+  type AgentAutoAccept,
+  type AgentPanelMode,
+  type AgentServerMessage,
+  type OpenFileContext,
+  type Settings,
+} from '@mock-coding/shared';
 import type { ContainerBackend } from '../sessions/backend.js';
 import { dockerBackend } from '../sessions/backend.js';
 import { SessionError, type SessionManager } from '../sessions/manager.js';
 import { readBrief } from '../problems/loader.js';
 import { buildSystemPrompt, buildUserPrompt } from './context.js';
 import { createProvider, type AgentProvider } from './provider.js';
-import { ApprovalHub, type ToolHost } from './tools.js';
+import { ApprovalHub, type AppliedEdit, type ToolHost } from './tools.js';
+import { readWorkspaceFileIfExists } from '../sessions/paths.js';
 import {
   getCliStatus,
   loadSettings,
@@ -15,6 +24,9 @@ import {
   resolveModel,
   settingsStatus,
 } from '../settings.js';
+
+/** Applied agent edits kept per session for Revert (oldest dropped first). */
+const MAX_REVERTIBLE_EDITS = 50;
 
 export interface AgentServiceOptions {
   manager: SessionManager;
@@ -41,6 +53,12 @@ interface TurnState {
 export class AgentService {
   private readonly turns = new Map<string, TurnState>();
   private readonly emitters = new Map<string, Set<(msg: AgentServerMessage) => void>>();
+  /** Ask/Agent selection per session (in memory; absent = the problem's maximum). */
+  private readonly modes = new Map<string, AgentPanelMode>();
+  /** Auto-accept toggles per session (in memory; absent = both off). */
+  private readonly autoAccepts = new Map<string, AgentAutoAccept>();
+  /** Applied agent edits that can still be reverted, per session (newest last, capped). */
+  private readonly appliedEdits = new Map<string, Map<string, AppliedEdit>>();
 
   constructor(private readonly opts: AgentServiceOptions) {}
 
@@ -65,6 +83,114 @@ export class AgentService {
     };
   }
 
+  /** The Ask/Agent selection, clamped to the problem's `agent.mode` (the maximum). */
+  currentMode(sessionId: string, maxMode: AgentPanelMode): AgentPanelMode {
+    return clampAgentMode(this.modes.get(sessionId) ?? maxMode, maxMode);
+  }
+
+  /**
+   * Ask/Agent toggle. Logs `agent_mode_changed` and broadcasts the new mode to every tab. A
+   * request above the problem's maximum is refused (the panel disables that option anyway). A
+   * running turn keeps the mode it started with.
+   */
+  async setMode(sessionId: string, requested: AgentPanelMode): Promise<boolean> {
+    let maxMode: AgentPanelMode;
+    try {
+      maxMode = this.manager.agentRuntime(sessionId).mode;
+    } catch {
+      return false;
+    }
+    const from = this.currentMode(sessionId, maxMode);
+    const to = clampAgentMode(requested, maxMode);
+    if (to !== requested) {
+      this.emit(sessionId, {
+        type: 'error',
+        message: 'This problem only allows Ask mode: the agent cannot edit files or run commands.',
+        retryable: false,
+      });
+    }
+    if (to !== from) {
+      this.modes.set(sessionId, to);
+      await this.manager.logEvent(sessionId, { type: 'agent_mode_changed', from, to });
+    }
+    this.emit(sessionId, { type: 'mode', mode: to, maxMode });
+    return to === requested;
+  }
+
+  autoAccept(sessionId: string): AgentAutoAccept {
+    return this.autoAccepts.get(sessionId) ?? AUTO_ACCEPT_OFF;
+  }
+
+  /**
+   * Auto-accept toggles (SPEC §6). Logs `agent_auto_accept_changed` (the coach/debrief score
+   * "not blindly accepting") and broadcasts the state. They only matter in Agent mode; a
+   * chat-only problem keeps them off. Applies to the next proposal, even mid-turn.
+   */
+  async setAutoAccept(
+    sessionId: string,
+    patch: { edits?: boolean; commands?: boolean },
+  ): Promise<void> {
+    let maxMode: AgentPanelMode;
+    try {
+      maxMode = this.manager.agentRuntime(sessionId).mode;
+    } catch {
+      return;
+    }
+    const from = this.autoAccept(sessionId);
+    const to: AgentAutoAccept =
+      maxMode === 'chat'
+        ? AUTO_ACCEPT_OFF
+        : { edits: patch.edits ?? from.edits, commands: patch.commands ?? from.commands };
+    if (to.edits !== from.edits || to.commands !== from.commands) {
+      this.autoAccepts.set(sessionId, to);
+      await this.manager.logEvent(sessionId, { type: 'agent_auto_accept_changed', ...to });
+    }
+    this.emit(sessionId, { type: 'auto_accept', autoAccept: to });
+  }
+
+  private rememberEdit(sessionId: string, edit: AppliedEdit): void {
+    let edits = this.appliedEdits.get(sessionId);
+    if (!edits) {
+      edits = new Map();
+      this.appliedEdits.set(sessionId, edits);
+    }
+    edits.set(edit.proposalId, edit);
+    while (edits.size > MAX_REVERTIBLE_EDITS) edits.delete(edits.keys().next().value!);
+  }
+
+  /**
+   * Revert an applied agent edit: restores the previous content, but only while the file still
+   * holds exactly what the agent wrote (never clobbers later changes). Logs `diff_reverted`.
+   */
+  async revertEdit(sessionId: string, proposalId: string): Promise<boolean> {
+    const fail = (message: string) => {
+      this.emit(sessionId, { type: 'reverted', proposalId, ok: false, message });
+      return false;
+    };
+    let workspaceDir: string;
+    try {
+      workspaceDir = this.manager.agentRuntime(sessionId).workspaceDir;
+    } catch {
+      return fail('The session is no longer available.');
+    }
+    const edit = this.appliedEdits.get(sessionId)?.get(proposalId);
+    if (!edit) return fail('This edit cannot be reverted (unknown or already reverted).');
+    if (edit.oldContent === null)
+      return fail(`The agent created ${edit.path}; delete it yourself if you do not want it.`);
+    const current = await readWorkspaceFileIfExists(workspaceDir, edit.path).catch(() => null);
+    if (current !== edit.newContent)
+      return fail(`${edit.path} changed since this edit; revert it by hand.`);
+    try {
+      await this.manager.writeFile(sessionId, edit.path, edit.oldContent, 'editor');
+    } catch (err) {
+      return fail(`Revert failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.appliedEdits.get(sessionId)?.delete(proposalId);
+    await this.manager.logEvent(sessionId, { type: 'diff_reverted', proposalId, path: edit.path });
+    this.emit(sessionId, { type: 'reverted', proposalId, ok: true });
+    return true;
+  }
+
   async ready(sessionId: string): Promise<AgentServerMessage> {
     const runtime = this.manager.agentRuntime(sessionId);
     const settings = await loadSettings(this.opts.dataDir);
@@ -73,7 +199,9 @@ export class AgentService {
       type: 'ready',
       provider: status.provider,
       model: status.model,
-      mode: runtime.mode,
+      mode: this.currentMode(sessionId, runtime.mode),
+      maxMode: runtime.mode,
+      autoAccept: this.autoAccept(sessionId),
       providerReady: status.ready,
       ...(status.reason ? { reason: status.reason } : {}),
     };
@@ -126,6 +254,8 @@ export class AgentService {
       ? this.opts.createProvider(settings, { sessionDir, agentCwd })
       : createProvider(settings, { sessionDir, agentCwd });
 
+    // Fixed for the whole turn: a toggle mid-turn applies from the next prompt.
+    const mode = this.currentMode(sessionId, runtime.mode);
     const problem = this.manager.problemOf(sessionId);
     const brief = await readBrief(problem);
     const hub = new ApprovalHub();
@@ -140,12 +270,14 @@ export class AgentService {
       workspaceDir: runtime.workspaceDir,
       containerId: runtime.containerId,
       backend: this.opts.backend ?? dockerBackend,
-      mode: runtime.mode,
+      mode,
       emit: emitter,
       logEvent: (body) => this.manager.logEvent(sessionId, body),
       writeFile: (rel, content) => this.manager.writeFile(sessionId, rel, content, 'agent'),
       isSealed: () => this.manager.isSealed(sessionId),
       approvals: hub,
+      autoAccept: () => this.autoAccept(sessionId),
+      onEditApplied: (edit) => this.rememberEdit(sessionId, edit),
     };
 
     const controller = new AbortController();
@@ -154,12 +286,13 @@ export class AgentService {
       type: 'agent_prompt',
       text,
       openFile: openFile?.path,
+      mode,
     });
 
     try {
       const result = await provider.streamTurn({
         prompt: buildUserPrompt({ text, openFile }),
-        system: buildSystemPrompt({ brief, mode: runtime.mode }),
+        system: buildSystemPrompt({ brief, mode }),
         model: resolveModel(settings),
         host,
         signal: controller.signal,

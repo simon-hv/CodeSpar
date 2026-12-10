@@ -75,8 +75,8 @@ commands:                    # buttons in the bottom bar
   test: pnpm test
   run: pnpm start
 agent:
-  mode: edit                 # edit = agent may propose file edits + commands
-                             # chat = read-only assistant (some interviews forbid editing agents)
+  mode: edit                 # maximum agent mode (§6): edit = candidate may use Ask or Agent
+                             # chat = Ask only (some interviews forbid editing agents)
 bugs:                        # HIDDEN — never sent to the browser nor to the candidate's agent
   - id: off-by-one-pagination
     location: src/ledger/paginate.ts
@@ -121,7 +121,8 @@ Rules:
 Every meaningful action is appended to `data/sessions/<id>/events.jsonl` with a timestamp:
 file opened/saved (with diff), terminal command typed (input line) and its exit/output tail,
 Run/Test clicks with result, agent prompt, agent response, agent tool calls, diff
-proposed/accepted/rejected (+ time spent before deciding), coach hint requested/given, brief
+proposed/accepted/rejected (+ time spent before deciding; auto-accepted ones flagged) and
+reverted, auto-accept toggles, coach hint requested/given, brief
 opened, session start/end. Schema in `packages/shared`. This log is the coach's only input.
 
 ## 6. Agent panel (the candidate's assistant)
@@ -149,9 +150,47 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   The status bar and the Generate page show `provider · model`; Generate is disabled (and
   the server refuses the job) while not ready. `POST /api/settings/test` makes a real tiny
   call (OpenRouter: `GET /key` + model in the tool list).
-- Tools (every provider): `list_files`, `read_file`, `grep`, and in `edit` mode
+- Modes — an **Ask / Agent** toggle in the panel header (like Cursor Ask/Agent, Copilot
+  Ask/Agent, Claude Code plan mode):
+  - **Ask** (`chat`): read tools only; the agent answers and may show snippets, never edits
+    or runs anything. **Agent** (`edit`): read tools + `propose_edit` and `run_command`.
+  - The problem's `agent.mode` is the **maximum**: `edit` problems start in Agent and the
+    candidate may switch freely; `chat` problems are Ask-only (Agent is disabled; a
+    `set_mode: edit` is refused server-side).
+  - Per session, held by the server (in memory; a new tab gets the current mode, a server
+    restart falls back to the maximum). A switch applies from the next prompt; a running turn
+    keeps its mode. WS: client `{type:'set_mode', mode}`; server `ready` carries `mode` +
+    `maxMode`, and `{type:'mode', mode, maxMode}` is broadcast on change.
+  - Each turn only advertises the tools of its mode to the model (Ask never sees the write
+    tools) and the write tools also refuse outside `edit` (defence in depth). The system
+    prompt names the mode.
+  - Event log: `agent_mode_changed {from, to}` and `agent_prompt.mode`. The coach/debrief
+    snapshot counts Ask vs Agent prompts, switches, and whether the candidate asked before the
+    agent's first proposed edit/command (rubric item 3, "agent usage").
+- Tools (every provider): `list_files`, `read_file`, `grep`, and in Agent mode
   `propose_edit` (shown as a diff, the candidate accepts/rejects) and `run_command`
-  (candidate approves; runs in the container; output returned). `chat` mode: read tools only.
+  (candidate approves; runs in the container; output returned).
+- Auto-accept — two checkboxes under the panel header (Agent-capable problems only; both
+  **off** by default; they only act in Agent mode):
+  - **Auto-accept edits**: a `propose_edit` is written at once, still shown as a diff card
+    ("Diff auto-applied") with **Revert**. The tool result tells the model the candidate has
+    not reviewed it yet.
+  - **Auto-run commands**: a `run_command` runs without the Approve step (shown as "Command
+    auto-run"). No per-command allowlist (out of scope).
+  - Per session, held by the server in memory like the mode (a new tab gets it, a server
+    restart resets to off; chat-only problems keep both off). Read at each proposal, so a
+    change applies even mid-turn. WS: client `{type:'set_auto_accept', edits?, commands?}`;
+    `ready.autoAccept` and a broadcast `{type:'auto_accept', autoAccept}`.
+  - **Revert** (any applied agent edit, auto or manual): client `{type:'revert',
+    proposalId}` → server `{type:'reverted', proposalId, ok, message?}`. It restores the
+    previous content through the file API only if the file still holds exactly what the agent
+    wrote (never clobbers later changes); a file the agent created is not deleted (the
+    candidate removes it). The last 50 applied edits per session are revertible.
+  - Event log: `agent_auto_accept_changed {edits, commands}`; auto decisions are
+    `diff_decided`/`command_decided` with `auto: true` and `decisionMs: 0`; `diff_reverted
+    {proposalId, path}`. The coach/debrief snapshot counts auto-accepted diffs, auto-run
+    commands and reverts **apart** from the "accepted in < 5 s" metric (rubric item 3: an
+    auto-accepted edit was never reviewed; reviewing/reverting it afterwards counts for them).
 - The agent gets the brief + open file as context but never hidden data. It behaves like a
   normal coding assistant (it is not the coach).
 

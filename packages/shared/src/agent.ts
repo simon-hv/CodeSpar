@@ -8,8 +8,27 @@ import { LlmProviderKind } from './settings.js';
  * gets the readiness flag below.
  */
 
+/**
+ * `chat` = Ask (read tools only, answers only); `edit` = Agent (may also propose edits and run
+ * commands, each approved by the candidate). The problem's `agent.mode` is the maximum: the
+ * candidate switches between the two in the panel, but a `chat` problem cannot go to `edit`.
+ */
 export const AgentPanelMode = z.enum(['chat', 'edit']);
 export type AgentPanelMode = z.infer<typeof AgentPanelMode>;
+
+/** Clamp a requested mode to the problem's maximum. */
+export function clampAgentMode(requested: AgentPanelMode, max: AgentPanelMode): AgentPanelMode {
+  return max === 'chat' ? 'chat' : requested;
+}
+
+/**
+ * Per-session auto-accept switches (Agent mode only; both off by default). `edits`: a
+ * `propose_edit` is applied immediately (still shown as a diff, with Revert). `commands`: a
+ * `run_command` runs without asking. Held by the server in memory, like the mode.
+ */
+export const AgentAutoAccept = z.strictObject({ edits: z.boolean(), commands: z.boolean() });
+export type AgentAutoAccept = z.infer<typeof AgentAutoAccept>;
+export const AUTO_ACCEPT_OFF: AgentAutoAccept = { edits: false, commands: false };
 
 // ---------------------------------------------------------------- WebSocket: /ws/sessions/:id/agent
 
@@ -32,6 +51,16 @@ export const AgentClientMessage = z.discriminatedUnion('type', [
     decision: z.enum(['approved', 'rejected']),
   }),
   z.strictObject({ type: z.literal('stop') }),
+  /** Ask/Agent toggle. Applies from the next prompt; a running turn keeps its mode. */
+  z.strictObject({ type: z.literal('set_mode'), mode: AgentPanelMode }),
+  /** Auto-accept toggles; omitted keys keep their value. Applies to the next proposal. */
+  z.strictObject({
+    type: z.literal('set_auto_accept'),
+    edits: z.boolean().optional(),
+    commands: z.boolean().optional(),
+  }),
+  /** Undo an applied agent edit (only while the file still holds the agent's content). */
+  z.strictObject({ type: z.literal('revert'), proposalId: z.string().min(1).max(200) }),
 ]);
 export type AgentClientMessage = z.infer<typeof AgentClientMessage>;
 
@@ -41,11 +70,19 @@ export const AgentServerMessage = z.discriminatedUnion('type', [
     type: z.literal('ready'),
     provider: LlmProviderKind,
     model: z.string(),
+    /** The session's current mode (Ask = chat, Agent = edit). */
     mode: AgentPanelMode,
+    /** The problem's `agent.mode`: the highest mode the candidate may pick. */
+    maxMode: AgentPanelMode,
+    autoAccept: AgentAutoAccept,
     /** Same check as `GET /api/settings/status`: false → prompts are refused. */
     providerReady: z.boolean(),
     reason: z.string().optional(),
   }),
+  /** The mode changed (this tab or another one on the same session). */
+  z.strictObject({ type: z.literal('mode'), mode: AgentPanelMode, maxMode: AgentPanelMode }),
+  /** The auto-accept toggles changed (this tab or another one). */
+  z.strictObject({ type: z.literal('auto_accept'), autoAccept: AgentAutoAccept }),
   z.strictObject({ type: z.literal('text'), delta: z.string() }),
   z.strictObject({
     type: z.literal('tool_call'),
@@ -72,6 +109,8 @@ export const AgentServerMessage = z.discriminatedUnion('type', [
     diff: z.string().optional(),
     oldContent: z.string().optional(),
     newContent: z.string().optional(),
+    /** Applied/run without asking (auto-accept was on); `approval_resolved` follows at once. */
+    autoAccepted: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal('approval_resolved'),
@@ -79,6 +118,14 @@ export const AgentServerMessage = z.discriminatedUnion('type', [
     decision: z.enum(['approved', 'rejected']),
     decisionMs: z.number().int(),
     timedOut: z.boolean().optional(),
+    autoAccepted: z.boolean().optional(),
+  }),
+  /** Answer to a `revert`: `ok` false → `message` says why (file changed since, created file…). */
+  z.strictObject({
+    type: z.literal('reverted'),
+    proposalId: z.string(),
+    ok: z.boolean(),
+    message: z.string().optional(),
   }),
   z.strictObject({ type: z.literal('turn_end'), stopReason: z.string(), ok: z.boolean() }),
   z.strictObject({ type: z.literal('error'), message: z.string(), retryable: z.boolean() }),

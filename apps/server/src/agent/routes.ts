@@ -10,6 +10,8 @@ export interface AgentRoutesOptions {
   dataDir: string;
   /** Overrides the provider factory (tests inject a fake). */
   createProvider?: AgentServiceOptions['createProvider'];
+  /** Container backend for `run_command` (defaults to Docker). */
+  backend?: AgentServiceOptions['backend'];
   /** Browser origins allowed to call the agent API/WS (default: loopback + lab host). */
   allowedOriginHosts?: string[];
 }
@@ -26,6 +28,7 @@ export async function agentRoutes(app: FastifyInstance, opts: AgentRoutesOptions
     manager: opts.manager,
     dataDir: opts.dataDir,
     createProvider: opts.createProvider,
+    backend: opts.backend,
   });
   const originHosts = opts.allowedOriginHosts ?? allowedOriginHosts();
 
@@ -73,6 +76,14 @@ export async function agentRoutes(app: FastifyInstance, opts: AgentRoutesOptions
         else if (msg.type === 'approval')
           service.decideApproval(req.params.id, msg.proposalId, msg.decision);
         else if (msg.type === 'stop') service.stopTurn(req.params.id);
+        else if (msg.type === 'set_mode')
+          void service.setMode(req.params.id, msg.mode).catch(() => undefined);
+        else if (msg.type === 'set_auto_accept')
+          void service
+            .setAutoAccept(req.params.id, { edits: msg.edits, commands: msg.commands })
+            .catch(() => undefined);
+        else if (msg.type === 'revert')
+          void service.revertEdit(req.params.id, msg.proposalId).catch(() => undefined);
       });
 
       socket.on('close', () => {

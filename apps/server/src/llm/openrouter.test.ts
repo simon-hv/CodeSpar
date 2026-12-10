@@ -233,15 +233,9 @@ describe('OpenRouter agent provider', () => {
     });
 
     expect(result).toEqual({ text: 'The file says hello.', stopReason: 'end_turn' });
-    // Five tool schemas are offered (JSON Schema from zod).
+    // Ask (chat) mode: only the three read tool schemas are offered (JSON Schema from zod).
     const tools = calls[0]?.body.tools as { function: { name: string } }[];
-    expect(tools.map((t) => t.function.name)).toEqual([
-      'list_files',
-      'read_file',
-      'grep',
-      'propose_edit',
-      'run_command',
-    ]);
+    expect(tools.map((t) => t.function.name)).toEqual(['list_files', 'read_file', 'grep']);
     // Second request replays the assistant tool call and the tool result.
     const messages = calls[1]?.body.messages as Record<string, unknown>[];
     expect(messages[2]).toMatchObject({

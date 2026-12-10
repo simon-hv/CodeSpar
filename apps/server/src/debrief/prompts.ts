@@ -25,7 +25,7 @@ export interface DebriefPromptInputs {
 export const DEBRIEF_AXIS_INSTRUCTIONS = [
   'understanding — how well the candidate read the brief, explored the codebase and formed a picture before editing',
   'debugging — method: reproduce the failure, form a hypothesis, verify it (not random editing)',
-  'agent_usage — what context was given to the agent, how precise the prompts were, whether agent output was critically reviewed or blindly accepted',
+  'agent_usage — what context was given to the agent, how precise the prompts were, whether agent output was critically reviewed or blindly accepted (auto-accepted edits/commands in the snapshot were applied without review; reverting or reviewing them afterwards counts in their favour)',
   'verification — tests run, edge cases, regressions checked, whether the final state is green',
   'code_quality — the quality and scope of the final diff (minimal, readable, no leftovers)',
   'time_management — pacing against the session duration and the time left for verification',

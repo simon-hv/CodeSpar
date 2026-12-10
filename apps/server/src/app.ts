@@ -87,6 +87,8 @@ export async function buildApp(opts: FastifyServerOptions = {}, appOpts: AppOpti
     manager,
     dataDir: manager.dataDir,
     createProvider: appOpts.agent?.createProvider,
+    // Same container backend as the sessions (tests: the fake one).
+    backend: appOpts.sessions?.backend,
   });
   await app.register(settingsRoutes, { dataDir: manager.dataDir, fetch: appOpts.settings?.fetch });
 

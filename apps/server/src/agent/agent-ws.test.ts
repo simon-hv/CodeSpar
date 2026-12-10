@@ -262,4 +262,208 @@ describe('agent panel over WebSocket', () => {
       conn.close();
     }
   });
+
+  it('switches an edit problem to Ask: read-only turn, mode logged and broadcast', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    const other = await connect(id);
+    behavior = proposeBehavior('print("should not land")\n');
+    captured = [];
+    try {
+      const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
+      expect(ready.type === 'ready' && ready.mode).toBe('edit');
+      expect(ready.type === 'ready' && ready.maxMode).toBe('edit');
+
+      conn.send({ type: 'set_mode', mode: 'chat' });
+      const changed = await waitFor(other.messages, (m) => m.type === 'mode');
+      expect(changed.type === 'mode' && changed.mode).toBe('chat');
+
+      conn.send({ type: 'prompt', text: 'Please change main.py' });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+
+      expect(captured).toHaveLength(1);
+      expect(captured[0]!.host.mode).toBe('chat');
+      expect(captured[0]!.system).toContain('MODE: Ask');
+      expect(conn.messages.some((m) => m.type === 'proposal')).toBe(false);
+      expect(await readFile(path.join(dir, 'workspace', 'src', 'main.py'), 'utf8')).toBe(
+        'print("hello from run")\n',
+      );
+
+      // A reconnecting tab gets the current selection, not the problem default.
+      const late = await connect(id);
+      const lateReady = await waitFor(late.messages, (m) => m.type === 'ready');
+      expect(lateReady.type === 'ready' && lateReady.mode).toBe('chat');
+      late.close();
+
+      conn.send({ type: 'set_mode', mode: 'edit' });
+      await waitFor(conn.messages, (m) => m.type === 'mode' && m.mode === 'edit');
+
+      const events = await readEvents(dir);
+      const switches = events.filter((e) => e.type === 'agent_mode_changed');
+      expect(switches.map((e) => e.type === 'agent_mode_changed' && `${e.from}->${e.to}`)).toEqual([
+        'edit->chat',
+        'chat->edit',
+      ]);
+      const prompt = events.find((e) => e.type === 'agent_prompt');
+      expect(prompt?.type === 'agent_prompt' && prompt.mode).toBe('chat');
+    } finally {
+      conn.close();
+      other.close();
+    }
+  });
+
+  it('auto-accepts edits when the toggle is on, shows the diff and reverts it on request', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    const other = await connect(id);
+    const mainPy = path.join(dir, 'workspace', 'src', 'main.py');
+    behavior = proposeBehavior('print("auto applied")\n');
+    captured = [];
+    try {
+      const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
+      expect(ready.type === 'ready' && ready.autoAccept).toEqual({ edits: false, commands: false });
+
+      conn.send({ type: 'set_auto_accept', edits: true });
+      const changed = await waitFor(other.messages, (m) => m.type === 'auto_accept');
+      expect(changed.type === 'auto_accept' && changed.autoAccept).toEqual({
+        edits: true,
+        commands: false,
+      });
+
+      conn.send({ type: 'prompt', text: 'Change the print' });
+      // No approval is sent: the turn must finish on its own.
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+      const proposal = conn.messages.find((m) => m.type === 'proposal');
+      if (proposal?.type !== 'proposal') throw new Error('expected a diff proposal');
+      expect(proposal.autoAccepted).toBe(true);
+      expect(proposal.newContent).toContain('auto applied');
+      const resolved = conn.messages.find((m) => m.type === 'approval_resolved');
+      expect(resolved?.type === 'approval_resolved' && resolved.autoAccepted).toBe(true);
+      expect(await readFile(mainPy, 'utf8')).toBe('print("auto applied")\n');
+
+      // A reconnecting tab gets the toggles.
+      const late = await connect(id);
+      const lateReady = await waitFor(late.messages, (m) => m.type === 'ready');
+      expect(lateReady.type === 'ready' && lateReady.autoAccept.edits).toBe(true);
+      late.close();
+
+      conn.send({ type: 'revert', proposalId: proposal.proposalId });
+      const reverted = await waitFor(conn.messages, (m) => m.type === 'reverted');
+      expect(reverted.type === 'reverted' && reverted.ok).toBe(true);
+      expect(await readFile(mainPy, 'utf8')).toBe('print("hello from run")\n');
+
+      // A second revert of the same edit is refused.
+      conn.send({ type: 'revert', proposalId: proposal.proposalId });
+      await waitFor(conn.messages, (m) => m.type === 'reverted' && !m.ok);
+
+      const events = await readEvents(dir);
+      expect(events.find((e) => e.type === 'agent_auto_accept_changed')).toMatchObject({
+        edits: true,
+        commands: false,
+      });
+      expect(
+        events.find((e) => e.type === 'diff_decided' && e.proposalId === proposal.proposalId),
+      ).toMatchObject({ decision: 'accepted', decisionMs: 0, auto: true });
+      expect(events.filter((e) => e.type === 'diff_reverted')).toHaveLength(1);
+    } finally {
+      conn.close();
+      other.close();
+    }
+  });
+
+  it('refuses to revert an edit once the file changed since', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    const mainPy = path.join(dir, 'workspace', 'src', 'main.py');
+    behavior = proposeBehavior('print("agent")\n');
+    captured = [];
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      conn.send({ type: 'prompt', text: 'Change it' });
+      const proposal = await waitFor(conn.messages, (m) => m.type === 'proposal');
+      if (proposal.type !== 'proposal') throw new Error('expected a proposal');
+      expect(proposal.autoAccepted).toBeUndefined();
+      conn.send({ type: 'approval', proposalId: proposal.proposalId, decision: 'approved' });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+
+      await writeFile(mainPy, 'print("candidate edit")\n');
+      conn.send({ type: 'revert', proposalId: proposal.proposalId });
+      const reverted = await waitFor(conn.messages, (m) => m.type === 'reverted');
+      expect(reverted.type === 'reverted' && reverted.ok).toBe(false);
+      expect(reverted.type === 'reverted' && reverted.message).toContain('changed since');
+      expect(await readFile(mainPy, 'utf8')).toBe('print("candidate edit")\n');
+    } finally {
+      conn.close();
+    }
+  });
+
+  it('auto-runs commands only when that toggle is on and logs them as auto', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    behavior = async (input) => {
+      const result = await executeTool(input.host, 'run_command', { command: 'echo hi' });
+      input.host.emit({ type: 'text', delta: result.text });
+    };
+    captured = [];
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      conn.send({ type: 'set_auto_accept', commands: true });
+      await waitFor(conn.messages, (m) => m.type === 'auto_accept');
+      conn.send({ type: 'prompt', text: 'Run echo' });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+      const proposal = conn.messages.find((m) => m.type === 'proposal');
+      expect(proposal?.type === 'proposal' && proposal.autoAccepted).toBe(true);
+      const events = await readEvents(dir);
+      expect(events.find((e) => e.type === 'command_decided')).toMatchObject({
+        decision: 'approved',
+        auto: true,
+      });
+      // It ran in the (fake) container without an approval round-trip.
+      const result = conn.messages.find((m) => m.type === 'tool_result');
+      expect(result?.type === 'tool_result' && result.output).toContain('running echo hi');
+    } finally {
+      conn.close();
+    }
+  });
+
+  it('keeps auto-accept off on a chat-only problem', async () => {
+    const { id, dir } = await createSession('fixture-chat');
+    const conn = await connect(id);
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      conn.send({ type: 'set_auto_accept', edits: true, commands: true });
+      const msg = await waitFor(conn.messages, (m) => m.type === 'auto_accept');
+      expect(msg.type === 'auto_accept' && msg.autoAccept).toEqual({
+        edits: false,
+        commands: false,
+      });
+      const events = await readEvents(dir);
+      expect(events.some((e) => e.type === 'agent_auto_accept_changed')).toBe(false);
+    } finally {
+      conn.close();
+    }
+  });
+
+  it('keeps a chat-only problem in Ask: set_mode edit is refused', async () => {
+    const { id, dir } = await createSession('fixture-chat');
+    const conn = await connect(id);
+    captured = [];
+    behavior = async () => undefined;
+    try {
+      const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
+      expect(ready.type === 'ready' && ready.maxMode).toBe('chat');
+      conn.send({ type: 'set_mode', mode: 'edit' });
+      await waitFor(conn.messages, (m) => m.type === 'error');
+      const mode = await waitFor(conn.messages, (m) => m.type === 'mode');
+      expect(mode.type === 'mode' && mode.mode).toBe('chat');
+
+      conn.send({ type: 'prompt', text: 'Hello' });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+      expect(captured[0]!.host.mode).toBe('chat');
+      const events = await readEvents(dir);
+      expect(events.some((e) => e.type === 'agent_mode_changed')).toBe(false);
+    } finally {
+      conn.close();
+    }
+  });
 });

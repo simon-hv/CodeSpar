@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AgentPanelMode } from './agent.js';
 import { ProblemId } from './problem.js';
 import { FileChangeKind, RunCommandName, SessionEndReason } from './session.js';
 
@@ -68,7 +69,15 @@ export const SessionEventBody = z.discriminatedUnion('type', [
   }),
 
   // ---- candidate's agent (SPEC §6) ----
-  z.object({ type: z.literal('agent_prompt'), text, openFile: text.optional() }),
+  /** `mode`: Ask (`chat`) or Agent (`edit`) at the time of the prompt. */
+  z.object({
+    type: z.literal('agent_prompt'),
+    text,
+    openFile: text.optional(),
+    mode: AgentPanelMode.optional(),
+  }),
+  /** The candidate flipped the Ask/Agent toggle in the agent panel. */
+  z.object({ type: z.literal('agent_mode_changed'), from: AgentPanelMode, to: AgentPanelMode }),
   z.object({ type: z.literal('agent_response'), text }),
   z.object({
     type: z.literal('agent_tool_call'),
@@ -83,9 +92,13 @@ export const SessionEventBody = z.discriminatedUnion('type', [
     type: z.literal('diff_decided'),
     proposalId: text,
     decision: z.enum(['accepted', 'rejected']),
-    /** Time between the proposal being shown and the decision. */
+    /** Time between the proposal being shown and the decision (0 when `auto`). */
     decisionMs: z.number().int(),
+    /** Applied by the auto-accept toggle, without the candidate reviewing it first. */
+    auto: z.boolean().optional(),
   }),
+  /** The candidate clicked Revert on an applied agent edit (the file is restored). */
+  z.object({ type: z.literal('diff_reverted'), proposalId: text, path: text }),
   z.object({
     type: z.literal('command_proposed'),
     proposalId: text,
@@ -96,6 +109,14 @@ export const SessionEventBody = z.discriminatedUnion('type', [
     proposalId: text,
     decision: z.enum(['approved', 'rejected']),
     decisionMs: z.number().int(),
+    /** Run by the auto-run toggle, without the candidate approving it. */
+    auto: z.boolean().optional(),
+  }),
+  /** The candidate flipped the auto-accept toggles (state after the change). */
+  z.object({
+    type: z.literal('agent_auto_accept_changed'),
+    edits: z.boolean(),
+    commands: z.boolean(),
   }),
 
   // ---- coach (SPEC §7) ----
