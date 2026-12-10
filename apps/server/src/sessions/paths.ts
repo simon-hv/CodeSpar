@@ -161,6 +161,39 @@ async function openNoFollow(abs: string, flags: number) {
   }
 }
 
+/**
+ * Collects workspace-relative paths of the regular files under `dirAbs` (an absolute directory
+ * already resolved inside `rootAbs`), alphabetically, depth-first. Skips ignored directories,
+ * symlinks and special files. Returns false when `limit` was reached (listing incomplete).
+ * Shared by the agent's `grep`/`list_files` tools and the Search view.
+ */
+export async function walkWorkspaceFiles(
+  rootAbs: string,
+  dirAbs: string,
+  out: string[],
+  limit: number,
+): Promise<boolean> {
+  let entries;
+  try {
+    entries = await readdir(dirAbs, { withFileTypes: true });
+  } catch {
+    return true;
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    if (out.length >= limit) return false;
+    if (entry.isDirectory()) {
+      if (IGNORED_DIRS.has(entry.name)) continue;
+      if (!(await walkWorkspaceFiles(rootAbs, path.join(dirAbs, entry.name), out, limit)))
+        return false;
+    } else if (entry.isFile()) {
+      out.push(path.relative(rootAbs, path.join(dirAbs, entry.name)).split(path.sep).join('/'));
+    }
+    // symlinks and special files are skipped (they are not workspace content)
+  }
+  return true;
+}
+
 /** Flat, sorted listing of the workspace. Skips symlinks and ignored directories. */
 export async function listWorkspace(
   root: string,

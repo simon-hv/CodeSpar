@@ -33,6 +33,20 @@ export const SessionEventBody = z.discriminatedUnion('type', [
   /** Changed outside the file API (terminal, tests, agent command), seen by the watcher. */
   z.object({ type: z.literal('file_changed'), path: text, kind: FileChangeKind }),
   z.object({ type: z.literal('brief_opened') }),
+  /**
+   * Project-wide search from the Search view (logged server-side). Successive searches while
+   * typing are coalesced: only the settled query is logged.
+   */
+  z.object({
+    type: z.literal('workspace_search'),
+    query: text,
+    regex: z.boolean(),
+    caseSensitive: z.boolean(),
+    wholeWord: z.boolean(),
+    files: z.number().int(),
+    matches: z.number().int(),
+    truncated: z.boolean(),
+  }),
 
   // ---- terminal ----
   /**

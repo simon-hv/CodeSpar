@@ -108,6 +108,51 @@ export type FileWriteRequest = z.infer<typeof FileWriteRequest>;
 export const FileWriteResponse = z.strictObject({ path: z.string(), size: z.number().int() });
 export type FileWriteResponse = z.infer<typeof FileWriteResponse>;
 
+// ---- workspace search (VS Code style "Search" view) ----
+
+/** Query-string booleans: only "1"/"true" mean true; absent or anything else means false. */
+const queryFlag = z
+  .string()
+  .optional()
+  .transform((v: string | undefined) => v === '1' || v === 'true');
+
+/** `GET /api/sessions/:id/search?q=&regex=&caseSensitive=&wholeWord=` */
+export const SearchQuery = z.object({
+  q: z.string().min(1).max(500),
+  regex: queryFlag,
+  caseSensitive: queryFlag,
+  wholeWord: queryFlag,
+});
+export type SearchQuery = z.infer<typeof SearchQuery>;
+
+export const SearchMatch = z.strictObject({
+  /** 1-based line and column (UTF-16 code units, like Monaco). */
+  line: z.number().int(),
+  column: z.number().int(),
+  /** Match length in UTF-16 code units (clipped to the line). */
+  length: z.number().int(),
+  /** A window of the line around the match (long lines are cut). */
+  preview: z.string(),
+  /** Offset of the match inside `preview`. */
+  previewStart: z.number().int(),
+});
+export type SearchMatch = z.infer<typeof SearchMatch>;
+
+export const SearchFileResult = z.strictObject({
+  path: z.string(),
+  matches: z.array(SearchMatch),
+});
+export type SearchFileResult = z.infer<typeof SearchFileResult>;
+
+export const SearchResponse = z.strictObject({
+  files: z.array(SearchFileResult),
+  /** Matches returned (≤ the cap). */
+  totalMatches: z.number().int(),
+  /** A cap was hit (matches, files scanned, time budget): results are incomplete. */
+  truncated: z.boolean(),
+});
+export type SearchResponse = z.infer<typeof SearchResponse>;
+
 // ---------------------------------------------------------------------------------------------
 // Run / Test
 // ---------------------------------------------------------------------------------------------

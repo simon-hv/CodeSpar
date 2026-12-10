@@ -16,6 +16,7 @@ import {
   PublicDebriefReport,
   ReportQuery,
   RunStreamMessage,
+  SearchResponse,
   SessionListResponse,
   SessionResponse,
   type ClientEventBody,
@@ -110,6 +111,18 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ path, content }),
     }),
+  /** Project-wide search (Search view); the server logs the settled query for the coach. */
+  search: (
+    id: string,
+    q: { query: string; regex: boolean; caseSensitive: boolean; wholeWord: boolean },
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams({ q: q.query });
+    if (q.regex) params.set('regex', '1');
+    if (q.caseSensitive) params.set('caseSensitive', '1');
+    if (q.wholeWord) params.set('wholeWord', '1');
+    return request(SearchResponse, `/api/sessions/${enc(id)}/search?${params}`, { signal });
+  },
   /** Fire-and-forget UI event (file opened, brief opened) for the coach's event log. */
   logEvent: (id: string, event: ClientEventBody) => {
     void fetch(`/api/sessions/${enc(id)}/events`, {

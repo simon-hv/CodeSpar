@@ -730,6 +730,14 @@ describe('debrief (SPEC §7)', () => {
     expect(write.statusCode).toBe(409);
     expect(write.body).not.toContain(CANARY);
 
+    // The Search view cannot find the hidden tests copied in for grading either.
+    const search = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${id}/search?q=${CANARY}`,
+    });
+    expect(search.statusCode).toBe(409);
+    expect(search.body).not.toContain(CANARY);
+
     const run = await app.inject({
       method: 'POST',
       url: `/api/sessions/${id}/run`,

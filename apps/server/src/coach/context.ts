@@ -192,6 +192,16 @@ export function compactEvent(event: SessionEvent): string {
       return `${time} file_opened ${event.path}`;
     case 'brief_opened':
       return `${time} brief_opened`;
+    case 'workspace_search': {
+      const flags = [
+        event.regex && 'regex',
+        event.caseSensitive && 'case',
+        event.wholeWord && 'word',
+      ].filter(Boolean);
+      return `${time} search ${JSON.stringify(clip(event.query, 200))}${
+        flags.length ? ` (${flags.join(',')})` : ''
+      } → ${event.matches} matches in ${event.files} files${event.truncated ? ' (truncated)' : ''}`;
+    }
     case 'terminal_command':
       return `${time} terminal ${JSON.stringify(clip(event.line, 200))}${
         event.exitCode !== undefined ? ` exit ${event.exitCode}` : ''

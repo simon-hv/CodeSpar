@@ -16,8 +16,8 @@ over Tailscale at `https://mock-coding.lab.simon-hv.dev` (Launchpad router → N
 │ Top bar: problem title · timer (45/60 min) · Brief · Coach · End      │
 ├──────────┬─────────────────────────────────────┬──────────────────────┤
 │ File     │ Editor (Monaco, tabs, save)         │ Agent panel          │
-│ tree     │                                     │ (chat, streaming,    │
-│          │                                     │  tool calls, diffs   │
+│ tree /   │                                     │ (chat, streaming,    │
+│ Search   │                                     │  tool calls, diffs   │
 │          ├─────────────────────────────────────┤  to accept/reject)   │
 │          │ Bottom: Terminal (xterm) · Run/Test │                      │
 │          │ buttons · Brief tab · Coach tab     │                      │
@@ -112,13 +112,23 @@ Rules:
   output into the bottom panel.
 - Files: tree/read/write API on the host side of the bind mount, path-traversal safe;
   a watcher pushes changes (from the terminal or the agent) to the editor.
+- Search (VS Code style): the session activity bar switches the side bar between Explorer and
+  Search (`Ctrl/Cmd+Shift+F`). `GET /api/sessions/:id/search?q=&regex=&caseSensitive=&wholeWord=`
+  (flags `1`/`true`) returns matches grouped by file (`path`, 1-based `line`/`column`,
+  `length`, a `preview` window + `previewStart`). It runs on the host side of the bind mount
+  with the agent `grep` walker and the file API reader: no symlinks, ignored dirs skipped
+  (`node_modules`, `.git`, caches…), binary and > 2 MB files skipped. Caps: 2000 matches,
+  5000 files, 3 s, lines searched up to 10 000 chars (`truncated: true` when hit). Same origin
+  check; 409 while the workspace is sealed, re-checked after the search. The web debounces
+  (300 ms); clicking a result opens the file and selects the match.
 - Lifecycle: idle TTL + explicit End; on server start, reap orphan containers by label.
 - arm64 + 16 KB pages: use official `node`/`python` images (no jemalloc-based images).
 
 ## 5. Event log
 
 Every meaningful action is appended to `data/sessions/<id>/events.jsonl` with a timestamp:
-file opened/saved (with diff), terminal command typed (input line) and its exit/output tail,
+file opened/saved (with diff), workspace search (query, options, match/file counts; logged
+server-side, searches less than 1.5 s apart coalesced into the last one), terminal command typed (input line) and its exit/output tail,
 Run/Test clicks with result, agent prompt, agent response, agent tool calls, diff
 proposed/accepted/rejected (+ time spent before deciding), coach hint requested/given, brief
 opened, session start/end. Schema in `packages/shared`. This log is the coach's only input.

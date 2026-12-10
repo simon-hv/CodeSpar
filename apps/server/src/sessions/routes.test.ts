@@ -1,9 +1,19 @@
-import { access, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   FileTreeResponse,
   RunStreamMessage,
+  SearchResponse,
   SessionResponse,
   type SessionEvent,
   type SessionWsMessage,
@@ -417,6 +427,124 @@ describe('sessions API (fake container backend)', () => {
     const types = (await events(id)).map((e) => e.type);
     expect(types).toEqual(['session_start', 'brief_opened', 'file_opened']);
     expect((await events(id)).every((e) => typeof e.ts === 'string')).toBe(true);
+  });
+
+  it('searches the workspace: matches grouped by file, options, coalesced event log', async () => {
+    const id = await createSession();
+    const search = async (qs: string) =>
+      app.inject({ method: 'GET', url: `/api/sessions/${id}/search?${qs}` });
+
+    const res = await search('q=add');
+    expect(res.statusCode, res.body).toBe(200);
+    const body = SearchResponse.parse(res.json());
+    expect(body.files.map((f) => f.path)).toEqual(['src/calc.py', 'tests/test_calc.py']);
+    expect(body.files[0]!.matches).toEqual([
+      { line: 1, column: 5, length: 3, preview: 'def add(a, b):', previewStart: 4 },
+    ]);
+    expect(body.totalMatches).toBe(4);
+    expect(body.truncated).toBe(false);
+
+    // Case, whole word and regex toggles.
+    expect(SearchResponse.parse((await search('q=ADD')).json()).totalMatches).toBe(4);
+    expect(SearchResponse.parse((await search('q=ADD&caseSensitive=1')).json()).totalMatches).toBe(
+      0,
+    );
+    expect(SearchResponse.parse((await search('q=ad&wholeWord=true')).json()).totalMatches).toBe(0);
+    const re = SearchResponse.parse(
+      (await search(`q=${encodeURIComponent('a\\s*-\\s*b')}&regex=1`)).json(),
+    );
+    expect(re.files).toEqual([
+      {
+        path: 'src/calc.py',
+        matches: [{ line: 2, column: 12, length: 5, preview: 'return a - b', previewStart: 7 }],
+      },
+    ]);
+    // Without regex the pattern is literal.
+    expect(SearchResponse.parse((await search('q=a.*b')).json()).totalMatches).toBe(0);
+
+    // Typing bursts are coalesced: only the settled query is logged (after ~1.5 s).
+    const logged = await waitFor(async () => {
+      const ev = (await events(id)).filter((e) => e.type === 'workspace_search');
+      return ev.length > 0 ? ev : undefined;
+    }, 5000);
+    expect(logged).toEqual([
+      expect.objectContaining({
+        type: 'workspace_search',
+        query: 'a.*b',
+        regex: false,
+        caseSensitive: false,
+        wholeWord: false,
+        files: 0,
+        matches: 0,
+        truncated: false,
+      }),
+    ]);
+  });
+
+  it('search never leaves the workspace (symlinks, ignored dirs, session files, hidden data)', async () => {
+    const id = await createSession();
+    const ws = path.join(sessionDir(id), 'workspace');
+    const SECRET = 'OUTSIDE_SECRET_5f2a';
+    await writeFile(path.join(tmp, 'outside-search.txt'), SECRET);
+    await symlink(path.join(tmp, 'outside-search.txt'), path.join(ws, 'secret-link.txt'));
+    await mkdir(path.join(tmp, 'outside-dir'), { recursive: true });
+    await writeFile(path.join(tmp, 'outside-dir', 'x.txt'), SECRET);
+    await symlink(path.join(tmp, 'outside-dir'), path.join(ws, 'dir-link'));
+    await symlink('../..', path.join(ws, 'up'));
+    for (const dir of ['node_modules/pkg', '.git', '__pycache__']) {
+      await mkdir(path.join(ws, dir), { recursive: true });
+      await writeFile(path.join(ws, dir, 'f.txt'), SECRET);
+    }
+    await writeFile(path.join(ws, 'bin.dat'), Buffer.from(`${SECRET}\0\0`));
+
+    for (const q of [SECRET, CANARY, 'session_start', 'fixture-py']) {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/sessions/${id}/search?q=${encodeURIComponent(q)}`,
+      });
+      expect(res.statusCode, q).toBe(200);
+      expect(SearchResponse.parse(res.json()), q).toEqual({
+        files: [],
+        totalMatches: 0,
+        truncated: false,
+      });
+    }
+    // A regex that matches everything still only sees workspace text files.
+    const all = SearchResponse.parse(
+      (await app.inject({ method: 'GET', url: `/api/sessions/${id}/search?q=.&regex=1` })).json(),
+    );
+    expect(all.files.map((f) => f.path)).toEqual([
+      'src/calc.py',
+      'src/main.py',
+      'tests/test_calc.py',
+    ]);
+    expect(JSON.stringify(all)).not.toContain(SECRET);
+  });
+
+  it('validates search queries and applies the origin check', async () => {
+    const id = await createSession();
+    const bad: [string, number][] = [
+      [`/api/sessions/${id}/search`, 400],
+      [`/api/sessions/${id}/search?q=`, 400],
+      [`/api/sessions/${id}/search?q=${'x'.repeat(501)}`, 400],
+      [`/api/sessions/${id}/search?q=(&regex=1`, 400],
+      ['/api/sessions/0123456789abcdef/search?q=add', 404],
+      ['/api/sessions/..%2F..%2Fetc/search?q=add', 404],
+    ];
+    for (const [url, status] of bad) {
+      expect((await app.inject({ method: 'GET', url })).statusCode, url).toBe(status);
+    }
+    // `(` is literal without regex=1.
+    expect(
+      (await app.inject({ method: 'GET', url: `/api/sessions/${id}/search?q=(` })).statusCode,
+    ).toBe(200);
+    const evil = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${id}/search?q=add`,
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(evil.statusCode).toBe(403);
+    expect(evil.body).not.toContain('calc');
   });
 
   it('ends idle sessions and refuses access afterwards', async () => {

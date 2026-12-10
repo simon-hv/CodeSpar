@@ -11,6 +11,17 @@ export interface EditorPaneProps {
   onChange: (path: string, content: string) => void;
   onSave: (path: string) => void;
   onResolveConflict: (path: string, choice: 'disk' | 'mine') => void;
+  /** Go to a range (Search view result): applied once the file's model is in the editor. */
+  reveal?: EditorReveal | null;
+}
+
+export interface EditorReveal {
+  path: string;
+  line: number;
+  column: number;
+  length: number;
+  /** Distinguishes two clicks on the same result. */
+  seq: number;
 }
 
 /** Monaco models live at `file:///workspace/<path>` so each tab keeps its own undo stack. */
@@ -50,6 +61,30 @@ export function EditorPane(props: EditorPaneProps) {
     };
   }, [relayout]);
 
+  // The file may still be loading (or the editor mounting) when a result is clicked: try on
+  // every render and on mount, apply once when the editor shows that file's model.
+  const appliedReveal = useRef<number | null>(null);
+  const applyReveal = useCallback(() => {
+    const reveal = latest.current.reveal;
+    const editor = editorRef.current;
+    if (!reveal || !editor || appliedReveal.current === reveal.seq) return;
+    const model = editor.getModel();
+    if (!model || model.uri.path !== `/workspace/${reveal.path}`) return;
+    appliedReveal.current = reveal.seq;
+    const range = {
+      startLineNumber: reveal.line,
+      startColumn: reveal.column,
+      endLineNumber: reveal.line,
+      endColumn: reveal.column + reveal.length,
+    };
+    editor.setSelection(range);
+    editor.revealRangeInCenterIfOutsideViewport(range);
+    editor.focus();
+  }, []);
+  useEffect(() => {
+    applyReveal();
+  });
+
   const onMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
@@ -57,6 +92,7 @@ export function EditorPane(props: EditorPaneProps) {
       if (path) latest.current.onSave(path);
     });
     requestAnimationFrame(relayout);
+    applyReveal();
   };
 
   return (

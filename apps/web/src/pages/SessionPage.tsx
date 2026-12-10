@@ -2,6 +2,7 @@ import {
   OVERTIME_MINUTES,
   type SettingsView,
   type RunCommandName,
+  type SearchMatch,
   type SessionEndReason,
   type SessionInfo,
   type SessionWsMessage,
@@ -17,10 +18,12 @@ import { CoachView } from '../components/CoachView';
 import type { BottomTab } from '../components/bottomTabs';
 import { dialogButton } from '../components/buttonStyles';
 import { Dialog } from '../components/Dialog';
-import { EditorPane } from '../components/EditorPane';
+import { EditorPane, type EditorReveal } from '../components/EditorPane';
 import { FileTree } from '../components/FileTree';
 import { OutputView, type OutputHandle } from '../components/OutputView';
 import { ResizeHandle } from '../components/ResizeHandle';
+import { SearchView, type SearchParams } from '../components/SearchView';
+import { SessionActivityBar, type SideView } from '../components/SessionActivityBar';
 import { SessionTimer } from '../components/SessionTimer';
 import { TerminalView } from '../components/TerminalView';
 import { TopBar } from '../components/TopBar';
@@ -186,6 +189,41 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [saveFile]);
+
+  // ---------------------------------------------------------------- side bar (Explorer / Search)
+  const [sideView, setSideView] = useState<SideView>('explorer');
+  const [searchFocus, setSearchFocus] = useState(0);
+  const [reveal, setReveal] = useState<EditorReveal | null>(null);
+  const openMatch = useCallback(
+    (path: string, m: SearchMatch) => {
+      openFile(path);
+      setReveal((prev) => ({
+        path,
+        line: m.line,
+        column: m.column,
+        length: m.length,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+    },
+    [openFile],
+  );
+  // Ctrl/Cmd+Shift+F opens the Search view from anywhere (editor, tree, terminal).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        e.stopPropagation();
+        setSideView('search');
+        setSearchFocus((n) => n + 1);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  const runSearch = useCallback(
+    (params: SearchParams, signal: AbortSignal) => api.search(sessionId, params, signal),
+    [sessionId],
+  );
 
   const anyDirty = tabsState.tabs.some(isDirty);
   useEffect(() => {
@@ -437,79 +475,104 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
           </button>
         </div>
       )}
-      <Group orientation="horizontal" id="ide-columns" className="min-h-0 flex-1">
-        <Panel id="files" defaultSize="18%" minSize="10%">
-          <FileTree
-            entries={filesQuery.data?.entries}
-            truncated={filesQuery.data?.truncated}
-            error={
-              live ? (filesQuery.error ? errorText(filesQuery.error) : undefined) : 'Session ended.'
-            }
-            activePath={tabsState.active}
-            dirtyPaths={dirtyPaths}
-            onOpen={openFile}
-          />
-        </Panel>
-        <ResizeHandle orientation="horizontal" />
-        <Panel id="center" defaultSize="56%" minSize="30%">
-          <Group orientation="vertical" id="ide-center">
-            <Panel id="editor" defaultSize="64%" minSize="20%">
-              <EditorPane
-                tabs={tabsState.tabs}
-                active={tabsState.active}
-                onActivate={(path) => dispatch({ type: 'activate', path })}
-                onClose={closeTab}
-                onChange={(path, content) => dispatch({ type: 'edit', path, content })}
-                onSave={(path) => void saveFile(path)}
-                onResolveConflict={(path, choice) =>
-                  dispatch({ type: 'resolveConflict', path, choice })
+      <div className="flex min-h-0 flex-1">
+        <SessionActivityBar
+          view={sideView}
+          onSelect={(view) => {
+            setSideView(view);
+            if (view === 'search') setSearchFocus((n) => n + 1);
+          }}
+        />
+        <Group orientation="horizontal" id="ide-columns" className="min-h-0 flex-1">
+          <Panel id="files" defaultSize="18%" minSize="10%">
+            {/* Both stay mounted so the Search view keeps its query and results. */}
+            <div className={sideView === 'explorer' ? 'h-full' : 'hidden'}>
+              <FileTree
+                entries={filesQuery.data?.entries}
+                truncated={filesQuery.data?.truncated}
+                error={
+                  live
+                    ? filesQuery.error
+                      ? errorText(filesQuery.error)
+                      : undefined
+                    : 'Session ended.'
                 }
+                activePath={tabsState.active}
+                dirtyPaths={dirtyPaths}
+                onOpen={openFile}
               />
-            </Panel>
-            <ResizeHandle orientation="vertical" />
-            <Panel id="bottom" defaultSize="36%" minSize="10%">
-              <BottomPanel
-                tab={bottomTab}
-                onTabChange={showBottomTab}
-                run={runState}
-                canRun={Boolean(problem?.commands.run)}
-                onRun={(cmd) => void startRun(cmd)}
-                onStop={stopRun}
+            </div>
+            <div className={sideView === 'search' ? 'h-full' : 'hidden'}>
+              <SearchView
+                search={runSearch}
                 disabled={!live}
-                panels={{
-                  Terminal: live ? (
-                    <TerminalView sessionId={sessionId} visible={bottomTab === 'Terminal'} />
-                  ) : (
-                    <p className="p-3 text-xs text-ide-muted">Session ended: terminal closed.</p>
-                  ),
-                  Output: <OutputView ref={output} visible={bottomTab === 'Output'} />,
-                  Brief: (
-                    <BriefView
-                      brief={briefQuery.data?.brief}
-                      error={briefQuery.error ? errorText(briefQuery.error) : undefined}
-                    />
-                  ),
-                  Coach: <CoachView sessionId={sessionId} live={live} />,
-                }}
+                focusToken={searchFocus}
+                onOpenMatch={openMatch}
               />
-            </Panel>
-          </Group>
-        </Panel>
-        <ResizeHandle orientation="horizontal" />
-        <Panel id="agent" defaultSize="26%" minSize="18%">
-          <AgentPanel
-            sessionId={sessionId}
-            live={live}
-            activeFile={(() => {
-              const tab = tabsState.tabs.find((t) => t.path === tabsState.active);
-              return tab && !tab.loading && !tab.error
-                ? { path: tab.path, content: tab.content }
-                : null;
-            })()}
-            onOpenSettings={() => setSettingsOpen(true)}
-          />
-        </Panel>
-      </Group>
+            </div>
+          </Panel>
+          <ResizeHandle orientation="horizontal" />
+          <Panel id="center" defaultSize="56%" minSize="30%">
+            <Group orientation="vertical" id="ide-center">
+              <Panel id="editor" defaultSize="64%" minSize="20%">
+                <EditorPane
+                  tabs={tabsState.tabs}
+                  active={tabsState.active}
+                  onActivate={(path) => dispatch({ type: 'activate', path })}
+                  onClose={closeTab}
+                  onChange={(path, content) => dispatch({ type: 'edit', path, content })}
+                  onSave={(path) => void saveFile(path)}
+                  onResolveConflict={(path, choice) =>
+                    dispatch({ type: 'resolveConflict', path, choice })
+                  }
+                  reveal={reveal}
+                />
+              </Panel>
+              <ResizeHandle orientation="vertical" />
+              <Panel id="bottom" defaultSize="36%" minSize="10%">
+                <BottomPanel
+                  tab={bottomTab}
+                  onTabChange={showBottomTab}
+                  run={runState}
+                  canRun={Boolean(problem?.commands.run)}
+                  onRun={(cmd) => void startRun(cmd)}
+                  onStop={stopRun}
+                  disabled={!live}
+                  panels={{
+                    Terminal: live ? (
+                      <TerminalView sessionId={sessionId} visible={bottomTab === 'Terminal'} />
+                    ) : (
+                      <p className="p-3 text-xs text-ide-muted">Session ended: terminal closed.</p>
+                    ),
+                    Output: <OutputView ref={output} visible={bottomTab === 'Output'} />,
+                    Brief: (
+                      <BriefView
+                        brief={briefQuery.data?.brief}
+                        error={briefQuery.error ? errorText(briefQuery.error) : undefined}
+                      />
+                    ),
+                    Coach: <CoachView sessionId={sessionId} live={live} />,
+                  }}
+                />
+              </Panel>
+            </Group>
+          </Panel>
+          <ResizeHandle orientation="horizontal" />
+          <Panel id="agent" defaultSize="26%" minSize="18%">
+            <AgentPanel
+              sessionId={sessionId}
+              live={live}
+              activeFile={(() => {
+                const tab = tabsState.tabs.find((t) => t.path === tabsState.active);
+                return tab && !tab.loading && !tab.error
+                  ? { path: tab.path, content: tab.content }
+                  : null;
+              })()}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+          </Panel>
+        </Group>
+      </div>
 
       {settingsOpen && (
         <SettingsDialog
