@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { BlockedError, fetchPage, type FetchPageOptions } from '../net/fetcher.js';
 
 /** Max offer characters sent to the model. */
 export const OFFER_MAX_CHARS = 15_000;
@@ -66,7 +67,10 @@ function findJobPosting(node: unknown): JobPostingLd | null {
  * embed it, even when the visible page is rendered client-side), else the page text.
  */
 export function offerTextFromHtml(html: string): string {
-  for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+  // Some boards (Hellowork) entity-encode the `+` in the type attribute.
+  const ldScripts =
+    /<script[^>]+application\/ld(?:\+|&#x2B;|&#43;)json[^>]*>([\s\S]*?)<\/script>/gi;
+  for (const m of html.matchAll(ldScripts)) {
     try {
       const posting = findJobPosting(JSON.parse(m[1] ?? ''));
       if (posting?.description) {
@@ -89,30 +93,78 @@ export function offerTextFromHtml(html: string): string {
     }
   }
   const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1];
+  // Indeed: no JSON-LD; the description is an HTML string in the page's initial-data JSON.
+  const embedded = /"sanitizedJobDescription"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(html)?.[1];
+  if (embedded) {
+    try {
+      const description = htmlToText(JSON.parse(embedded) as string);
+      if (description.length >= 200) {
+        return [title && `Job title: ${decodeEntities(title.trim())}`, description]
+          .filter(Boolean)
+          .join('\n');
+      }
+    } catch {
+      // fall through to the page text
+    }
+  }
   const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html;
   return [title && `Page title: ${decodeEntities(title.trim())}`, htmlToText(body)]
     .filter(Boolean)
     .join('\n');
 }
 
-export async function fetchOffer(url: string, signal?: AbortSignal): Promise<string> {
-  const parsed = new URL(url);
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('offer URL must be http(s)');
+/** Shown when bot protection refused every transport. */
+export const BLOCKED_OFFER_MESSAGE = 'blocked automated access — paste the offer text instead';
+
+/**
+ * Board-specific URL rewrites to a fetchable equivalent. LinkedIn `/jobs/view/<slug>-<id>`
+ * (and `?currentJobId=<id>`) answer 404/429 to logged-out clients; the public "guest" job
+ * fragment serves the same offer.
+ */
+export function offerFetchUrl(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return raw;
   }
-  const timeout = AbortSignal.timeout(30_000);
-  const res = await fetch(parsed, {
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    redirect: 'follow',
-    headers: {
-      'user-agent': 'Mozilla/5.0 (X11; Linux aarch64) mock-coding problem generator',
-      accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
-    },
-  });
-  if (!res.ok) throw new Error(`offer URL returned HTTP ${res.status}`);
-  const raw = (await res.text()).slice(0, 3_000_000);
-  const type = res.headers.get('content-type') ?? '';
-  return type.includes('html') || /^\s*</.test(raw) ? offerTextFromHtml(raw) : raw;
+  if (/(^|\.)linkedin\.com$/i.test(url.hostname)) {
+    const id =
+      /\/jobs\/view\/(?:[^/]*?-)?(\d{6,})\/?$/.exec(url.pathname)?.[1] ??
+      (/^\/jobs\b/.test(url.pathname) ? url.searchParams.get('currentJobId') : null);
+    if (id && /^\d+$/.test(id)) {
+      return `https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${id}`;
+    }
+  }
+  return raw;
+}
+
+export async function fetchOffer(
+  url: string,
+  signal?: AbortSignal,
+  fetchOptions: Omit<FetchPageOptions, 'signal'> = {},
+): Promise<string> {
+  let page;
+  try {
+    page = await fetchPage(offerFetchUrl(url), {
+      ...fetchOptions,
+      signal,
+      headers: { accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5' },
+    });
+  } catch (err) {
+    if (err instanceof BlockedError) {
+      let host = url;
+      try {
+        host = new URL(url).hostname;
+      } catch {
+        // keep the raw input
+      }
+      throw new Error(`${host} ${BLOCKED_OFFER_MESSAGE}`, { cause: err });
+    }
+    throw err;
+  }
+  const raw = page.body;
+  return page.contentType.includes('html') || /^\s*</.test(raw) ? offerTextFromHtml(raw) : raw;
 }
 
 /** CLI/API input → offer text (truncated for the prompt). */

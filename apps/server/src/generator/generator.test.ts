@@ -11,7 +11,8 @@ import type { CompletionRequest } from '../llm/provider.js';
 import { calibrate } from './calibration.js';
 import { designIssues, ProblemDesign } from './design.js';
 import { extractJson, parseFileBlocks, safeRelPath } from './fileBlocks.js';
-import { htmlToText, offerTextFromHtml } from './offer.js';
+import type { Transport } from '../net/fetcher.js';
+import { fetchOffer, htmlToText, loadOffer, offerFetchUrl, offerTextFromHtml } from './offer.js';
 import { buildSolutionPatch, generateProblem, type GenerateEventInput } from './pipeline.js';
 import { CANARY, DESIGN, FakeProvider, OFFER_TEXT } from './testFixtures.js';
 
@@ -76,6 +77,82 @@ describe('offer extraction', () => {
       '<p>Hello&nbsp;<b>world</b></p><script>alert(1)</script><style>p{}</style>',
     );
     expect(text).toBe('Hello world');
+  });
+
+  it('reads JSON-LD whose type attribute is entity-encoded (Hellowork)', () => {
+    const ld = JSON.stringify({ '@type': 'JobPosting', title: 'Dev', description: 'x'.repeat(10) });
+    const html = `<script type="application/ld&#x2B;json">${ld}</script><body>menu</body>`;
+    expect(offerTextFromHtml(html)).toContain('Job title: Dev');
+  });
+
+  it("reads Indeed's embedded sanitizedJobDescription", () => {
+    const desc = `<p>Build <b>React</b> apps</p><ul><li>Node</li></ul>${'<p>more</p>'.repeat(40)}`;
+    const html = `<html><head><title>Dev - Indeed.com</title></head><body>nav nav<script>window._initialData={"jobInfoWrapperModel":{"sanitizedJobDescription":${JSON.stringify(desc)}}};</script></body></html>`;
+    const text = offerTextFromHtml(html);
+    expect(text).toMatch(/^Job title: Dev - Indeed.com\nBuild React apps/);
+    expect(text).toContain('- Node');
+    expect(text).not.toContain('nav nav');
+  });
+});
+
+describe('offer fetching', () => {
+  const PUBLIC = async () => [{ address: '93.184.215.14', family: 4 }];
+  const transport = (status: number, body: string): Transport => ({
+    name: 'mock',
+    request: async () => ({
+      status,
+      headers: new Headers({ 'content-type': 'text/html' }),
+      body: Buffer.from(body),
+      truncated: false,
+    }),
+  });
+
+  it('rewrites LinkedIn job URLs to the public guest endpoint', () => {
+    const guest = 'https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4416173135';
+    expect(
+      offerFetchUrl('https://www.linkedin.com/jobs/view/software-engineer-at-aircall-4416173135/'),
+    ).toBe(guest);
+    expect(offerFetchUrl('https://fr.linkedin.com/jobs/view/4416173135')).toBe(guest);
+    expect(offerFetchUrl('https://www.linkedin.com/jobs/search/?currentJobId=4416173135')).toBe(
+      guest,
+    );
+    expect(offerFetchUrl('https://www.linkedin.com/company/aircall')).toBe(
+      'https://www.linkedin.com/company/aircall',
+    );
+    expect(offerFetchUrl('https://evil.example/jobs/view/4416173135')).toBe(
+      'https://evil.example/jobs/view/4416173135',
+    );
+  });
+
+  it('tells the user to paste the text when the board blocks every transport', async () => {
+    await expect(
+      fetchOffer('https://www.glassdoor.fr/job-listing/x', undefined, {
+        transports: [
+          transport(403, 'Forbidden'),
+          transport(200, '<title>Just a moment...</title>'),
+        ],
+        resolver: PUBLIC,
+      }),
+    ).rejects.toThrow('www.glassdoor.fr blocked automated access — paste the offer text instead');
+  });
+
+  it('refuses private offer URLs', async () => {
+    await expect(loadOffer({ url: 'http://192.168.1.23:31412/api/problems' })).rejects.toThrow(
+      /refusing to fetch 192\.168\.1\.23/,
+    );
+  });
+
+  it('extracts the offer from the fetched page', async () => {
+    const ld = JSON.stringify({
+      '@type': 'JobPosting',
+      title: 'Dev',
+      description: 'y'.repeat(300),
+    });
+    const text = await fetchOffer('https://jobs.example/1', undefined, {
+      transports: [transport(200, `<script type="application/ld+json">${ld}</script>`)],
+      resolver: PUBLIC,
+    });
+    expect(text).toMatch(/^Job title: Dev\n/);
   });
 });
 
