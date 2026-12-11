@@ -1,6 +1,7 @@
 import {
   ClientEventBody,
   CreateSessionRequest,
+  BaselineResponse,
   FileContentResponse,
   FileTreeResponse,
   FileWriteRequest,
@@ -18,7 +19,7 @@ import {
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { WebSocket } from 'ws';
 import { allowedOriginHosts, isAllowedOrigin } from './origin.js';
-import { PathError, listWorkspace, readWorkspaceFile } from './paths.js';
+import { PathError, listWorkspace, readBaselineFile, readWorkspaceFile } from './paths.js';
 import { SessionError, type SessionManager } from './manager.js';
 import { SearchError } from './search.js';
 
@@ -116,6 +117,20 @@ export async function sessionRoutes(app: FastifyInstance, opts: SessionRoutesOpt
         const session = manager.livePublic(req.params.id);
         const file = await readWorkspaceFile(session.workspaceDir, req.query.path);
         return FileContentResponse.parse({ path: file.rel, content: file.content });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    },
+  );
+
+  // Session-start content of a file (editor change markers). Only the problem's public
+  // `workspace/` is read, with the file API's path rules (never `hidden/`, no symlinks).
+  app.get<{ Params: { id: string }; Querystring: { path?: string } }>(
+    '/api/sessions/:id/baseline',
+    async (req, reply) => {
+      try {
+        const file = await readBaselineFile(manager.baselineDir(req.params.id), req.query.path);
+        return BaselineResponse.parse({ path: file.rel, content: file.content });
       } catch (err) {
         return sendError(reply, err);
       }

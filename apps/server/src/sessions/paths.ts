@@ -122,6 +122,28 @@ export async function readWorkspaceFileIfExists(root: string, rel: string): Prom
   }
 }
 
+/**
+ * Baseline of a workspace file: its content in the problem's public `workspace/` (what the
+ * session was copied from), or `null` when it is not part of it. Mirrors `copyWorkspace`:
+ * ignored dirs and symlinks were never copied, so they have no baseline (a symlink planted in
+ * the problem workspace may point at `hidden/`: it is never followed). Same path rules as the
+ * file API (`parseWorkspacePath` + `resolveInWorkspace`).
+ */
+export async function readBaselineFile(
+  baselineRoot: string,
+  rel: unknown,
+): Promise<{ rel: string; content: string | null }> {
+  const relPath = parseWorkspacePath(rel).join('/');
+  if (isIgnoredPath(relPath)) return { rel: relPath, content: null };
+  try {
+    return { rel: relPath, content: (await readWorkspaceFile(baselineRoot, relPath)).content };
+  } catch (err) {
+    if (err instanceof PathError && [403, 404, 413, 415].includes(err.statusCode))
+      return { rel: relPath, content: null };
+    throw err;
+  }
+}
+
 /** Writes a UTF-8 text file, creating missing parent directories (never through symlinks). */
 export async function writeWorkspaceFile(
   root: string,

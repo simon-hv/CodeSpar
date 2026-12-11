@@ -235,6 +235,73 @@ describe('sessions API (fake container backend)', () => {
     expect(tree.entries.map((e) => e.path)).not.toContain('etc-link');
   });
 
+  it('serves the session-start baseline of public workspace files only', async () => {
+    const id = await createSession();
+    const baseline = (p: string) =>
+      app.inject({ method: 'GET', url: `/api/sessions/${id}/baseline?path=${p}` });
+
+    // Edited in the session: the baseline is still the problem's original file.
+    await app.inject({
+      method: 'PUT',
+      url: `/api/sessions/${id}/files/content`,
+      payload: { path: 'src/calc.py', content: 'def add(a, b):\n    return a + b\n' },
+    });
+    const calc = await baseline('src/calc.py');
+    expect(calc.statusCode, calc.body).toBe(200);
+    expect(calc.json()).toEqual({
+      path: 'src/calc.py',
+      content: 'def add(a, b):\n    return a - b\n',
+    });
+
+    // New file (only in the session): no baseline.
+    await writeFile(path.join(sessionDir(id), 'workspace', 'src', 'extra.py'), 'x = 1\n');
+    expect((await baseline('src/extra.py')).json()).toEqual({ path: 'src/extra.py', content: null });
+
+    // Symlinks planted in the problem workspace (towards hidden/) are never followed.
+    const problemWs = path.join(tmp, 'problems', 'fixture-py', 'workspace');
+    await symlink(path.join(tmp, 'problems', 'fixture-py', 'hidden'), path.join(problemWs, 'hid'));
+    for (const p of ['notes-link.md', 'hid/notes.md', 'hid/tests/test_hidden.py']) {
+      const res = await baseline(p);
+      expect(res.statusCode, p).toBe(200);
+      expect(res.json().content, p).toBeNull();
+      expect(res.body).not.toContain(CANARY);
+    }
+    await rm(path.join(problemWs, 'hid'));
+
+    // Same path rules as the file API: nothing outside the problem's workspace/.
+    const bad = [
+      '../hidden/notes.md',
+      '..%2Fhidden%2Fsolution.patch',
+      'src%2F..%2F..%2Fhidden%2Fnotes.md',
+      '%2Fetc%2Fpasswd',
+      'src/%2E%2E/%2E%2E/problem.yaml',
+      'src%5C..%5C..%5Cproblem.yaml',
+      'src%00.py',
+      '',
+    ];
+    for (const p of bad) {
+      const res = await baseline(p);
+      expect(res.statusCode, p).toBe(400);
+      expect(res.body).not.toContain(CANARY);
+    }
+    expect(
+      (await app.inject({ method: 'GET', url: `/api/sessions/${id}/baseline` })).statusCode,
+    ).toBe(400);
+    expect((await baseline('src')).statusCode).toBe(409);
+
+    // Ended / unknown sessions: 404.
+    await app.inject({ method: 'POST', url: `/api/sessions/${id}/end` });
+    expect((await baseline('src/calc.py')).statusCode).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/sessions/0123456789abcdef/baseline?path=src/calc.py',
+        })
+      ).statusCode,
+    ).toBe(404);
+  });
+
   it('pushes watcher changes over the session WS and logs external changes', async () => {
     const id = await createSession();
     const messages: SessionWsMessage[] = [];

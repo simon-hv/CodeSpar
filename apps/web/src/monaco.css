@@ -18,3 +18,45 @@
 .context-view {
   position: fixed !important;
 }
+
+/*
+ * Change markers vs the session-start file (lib/changeMarkers.ts), VS Code's dirty diff:
+ * a bar in the line-decorations lane for added (green) / modified (yellow) lines, a small red
+ * triangle where lines were deleted (at the bottom of the line before, or the top of line 1).
+ * Colours = CHANGE_COLORS.
+ */
+.monaco-editor .dirty-diff-glyph::before,
+.monaco-editor .dirty-diff-glyph::after {
+  position: absolute;
+  left: 3px;
+  pointer-events: none;
+}
+.monaco-editor .dirty-diff-added::before,
+.monaco-editor .dirty-diff-modified::before {
+  content: '';
+  top: 0;
+  height: 100%;
+  width: 3px;
+}
+.monaco-editor .dirty-diff-added::before {
+  background: #2ea043;
+}
+.monaco-editor .dirty-diff-modified::before {
+  background: #d7ba3c;
+}
+.monaco-editor .dirty-diff-deleted::after,
+.monaco-editor .dirty-diff-deleted-top::after {
+  content: '';
+  z-index: 9;
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid #f85149;
+}
+.monaco-editor .dirty-diff-deleted::after {
+  bottom: -4px;
+}
+.monaco-editor .dirty-diff-deleted-top::after {
+  top: 0;
+}

@@ -113,6 +113,12 @@ Rules:
   output into the bottom panel.
 - Files: tree/read/write API on the host side of the bind mount, path-traversal safe;
   a watcher pushes changes (from the terminal or the agent) to the editor.
+- Change markers (VS Code dirty diff): `GET /api/sessions/:id/baseline?path=` returns the
+  file's content at session start, read from the problem's public `workspace/` with the file
+  API's path rules (`content: null` for new files, symlinks and ignored dirs; 409 while
+  sealed). The web fetches each baseline once per session, line-diffs it against the buffer
+  (`diff`, debounced 200 ms) and draws gutter + overview-ruler markers: green added, yellow
+  modified, red triangle for deleted lines. Independent of any git state in the container.
 - Search (VS Code style): the session activity bar switches the side bar between Explorer and
   Search (`Ctrl/Cmd+Shift+F`). `GET /api/sessions/:id/search?q=&regex=&caseSensitive=&wholeWord=`
   (flags `1`/`true`) returns matches grouped by file (`path`, 1-based `line`/`column`,
