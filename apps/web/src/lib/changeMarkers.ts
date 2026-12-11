@@ -45,10 +45,7 @@ export function computeLineChanges(baseline: string | null, current: string): Li
   while (prefix < maxPrefix && base[prefix] === cur[prefix]) prefix++;
   let suffix = 0;
   const maxSuffix = maxPrefix - prefix;
-  while (
-    suffix < maxSuffix &&
-    base[base.length - 1 - suffix] === cur[cur.length - 1 - suffix]
-  )
+  while (suffix < maxSuffix && base[base.length - 1 - suffix] === cur[cur.length - 1 - suffix])
     suffix++;
 
   const parts = diffArrays(

@@ -255,7 +255,10 @@ describe('sessions API (fake container backend)', () => {
 
     // New file (only in the session): no baseline.
     await writeFile(path.join(sessionDir(id), 'workspace', 'src', 'extra.py'), 'x = 1\n');
-    expect((await baseline('src/extra.py')).json()).toEqual({ path: 'src/extra.py', content: null });
+    expect((await baseline('src/extra.py')).json()).toEqual({
+      path: 'src/extra.py',
+      content: null,
+    });
 
     // Symlinks planted in the problem workspace (towards hidden/) are never followed.
     const problemWs = path.join(tmp, 'problems', 'fixture-py', 'workspace');
