@@ -1,4 +1,4 @@
-import type { FileEntry } from '@mock-coding/shared';
+import type { FileEntry } from '@codespar/shared';
 import * as monaco from 'monaco-editor';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EditorTab } from './editorTabs';

@@ -1,4 +1,4 @@
-import type { SearchResponse } from '@mock-coding/shared';
+import type { SearchResponse } from '@codespar/shared';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEARCH_DEBOUNCE_MS, SearchView, type SearchParams } from './SearchView';

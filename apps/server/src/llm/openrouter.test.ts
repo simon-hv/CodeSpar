@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentServerMessage } from '@mock-coding/shared';
+import type { AgentServerMessage } from '@codespar/shared';
 import { createOpenRouterAgentProvider } from '../agent/openrouter.js';
 import { ApprovalHub, type ToolHost } from '../agent/tools.js';
 import { createCoachOpenRouterProvider } from '../coach/openrouter.js';
@@ -177,7 +177,7 @@ const fakeBackend: ContainerBackend = {
 describe('OpenRouter agent provider', () => {
   let tmp: string;
   beforeAll(async () => {
-    tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-or-'));
+    tmp = await mkdtemp(path.join(tmpdir(), 'codespar-or-'));
     await writeFile(path.join(tmp, 'notes.txt'), 'hello from the workspace\n');
   });
   afterAll(async () => {

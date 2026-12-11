@@ -9,9 +9,15 @@ import { DEV_LABEL } from '../problems/docker.js';
  * container per session; the terminal and the Run/Test buttons are `docker exec`s inside it.
  */
 
-export const SESSION_LABEL = 'mock-coding.session';
+export const SESSION_LABEL = 'codespar.session';
 /** Scopes orphan reaping to one data dir, so a worktree dev server never reaps main's sessions. */
-export const INSTANCE_LABEL = 'mock-coding.instance';
+export const INSTANCE_LABEL = 'codespar.instance';
+/**
+ * Labels used before the CodeSpar rename. Orphan reaping still looks for them so containers left
+ * by an older server on the same data dir are cleaned up too (the instance hash is unchanged).
+ */
+export const LEGACY_SESSION_LABEL = 'mock-coding.session';
+export const LEGACY_INSTANCE_LABEL = 'mock-coding.instance';
 
 export const LIMITS = {
   memoryBytes: 1536 * 1024 * 1024,
@@ -49,7 +55,7 @@ export interface StartContainerOptions {
 }
 
 export function containerName(sessionId: string): string {
-  return `mock-coding-session-${sessionId}`;
+  return `codespar-session-${sessionId}`;
 }
 
 /** Creates and starts the session container. Returns its id. */
@@ -126,14 +132,26 @@ export async function removeContainer(id: string): Promise<void> {
 export async function listSessionContainers(
   instance?: string,
 ): Promise<{ id: string; sessionId: string; running: boolean }[]> {
-  const filters = [`${SESSION_LABEL}`];
-  if (instance) filters.push(`${INSTANCE_LABEL}=${instance}`);
-  const list = await dockerClient().listContainers({ all: true, filters: { label: filters } });
-  return list.map((c) => ({
-    id: c.Id,
-    sessionId: c.Labels[SESSION_LABEL] ?? '',
-    running: c.State === 'running',
-  }));
+  const result: { id: string; sessionId: string; running: boolean }[] = [];
+  const seen = new Set<string>();
+  for (const [sessionLabel, instanceLabel] of [
+    [SESSION_LABEL, INSTANCE_LABEL],
+    [LEGACY_SESSION_LABEL, LEGACY_INSTANCE_LABEL],
+  ] as const) {
+    const filters: string[] = [sessionLabel];
+    if (instance) filters.push(`${instanceLabel}=${instance}`);
+    const list = await dockerClient().listContainers({ all: true, filters: { label: filters } });
+    for (const c of list) {
+      if (seen.has(c.Id)) continue;
+      seen.add(c.Id);
+      result.push({
+        id: c.Id,
+        sessionId: c.Labels[sessionLabel] ?? '',
+        running: c.State === 'running',
+      });
+    }
+  }
+  return result;
 }
 
 export async function isContainerRunning(id: string): Promise<boolean> {

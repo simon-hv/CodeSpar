@@ -69,7 +69,7 @@ describe('startWsHeartbeat', () => {
     const { mkdtemp, rm } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const path = await import('node:path');
-    const tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-hb-'));
+    const tmp = await mkdtemp(path.join(tmpdir(), 'codespar-hb-'));
     const app = await buildApp(
       {},
       { problemRoots: [], sessions: { dataDir: tmp }, wsHeartbeatMs: 50 },

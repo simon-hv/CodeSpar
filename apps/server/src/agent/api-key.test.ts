@@ -123,7 +123,7 @@ function makeHost(): ToolHost {
 }
 
 beforeAll(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-api-provider-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-api-provider-'));
   workspace = path.join(tmp, 'workspace');
   await mkdir(workspace, { recursive: true });
   await writeFile(path.join(workspace, 'a.ts'), 'const answer = 42;\n');

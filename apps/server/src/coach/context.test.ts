@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ProblemManifest, SessionEvent } from '@mock-coding/shared';
+import type { ProblemManifest, SessionEvent } from '@codespar/shared';
 import { buildProcessSnapshot, compactEvent, formatProcessSnapshot } from './context.js';
 
 const manifest = { bugs: [] } as unknown as ProblemManifest;

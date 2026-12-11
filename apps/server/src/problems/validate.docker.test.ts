@@ -66,7 +66,7 @@ async function fixture(root: string, name: string, opts: { calc: string; patch: 
 }
 
 function leftoverContainers(): string {
-  return execFileSync('docker', ['ps', '-aq', '--filter', 'label=mock-coding.validate=1'])
+  return execFileSync('docker', ['ps', '-aq', '--filter', 'label=codespar.validate=1'])
     .toString()
     .trim();
 }
@@ -75,7 +75,7 @@ describe.skipIf(!enabled)('validateProblem (docker)', () => {
   let tmp: string;
 
   beforeAll(async () => {
-    tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-validate-test-'));
+    tmp = await mkdtemp(path.join(tmpdir(), 'codespar-validate-test-'));
   });
 
   afterAll(async () => {

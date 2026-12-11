@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { GenerateEvent, ProblemManifest } from '@mock-coding/shared';
+import { GenerateEvent, ProblemManifest } from '@codespar/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { ValidationReport } from '../problems/validate.js';

@@ -1,4 +1,4 @@
-import { ProblemManifest } from '@mock-coding/shared';
+import { ProblemManifest } from '@codespar/shared';
 import { describe, expect, it } from 'vitest';
 import { forbiddenCoachText } from './hidden.js';
 

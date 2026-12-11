@@ -1,4 +1,4 @@
-# mock-coding
+# CodeSpar
 
 Entraînement aux live coding « avec agent » : un petit projet buggé + une feature à ajouter,
 une interface type IDE (fichiers · éditeur · agent · terminal), un coach LLM qui observe et
@@ -61,4 +61,4 @@ pnpm validate problems/subscription-billing-ts   # ou un slug, ou --all ; -v pou
 `validate` construit l'image (cache par hash du Dockerfile + `workspace/`), lance les tests
 visibles sur le workspace d'origine (≥ 1 doit échouer), applique `hidden/solution.patch`, puis
 relance les tests visibles et visibles + cachés (tout doit passer). Conteneurs offline, non-root,
-labellisés `mock-coding.dev=1` et supprimés.
+labellisés `codespar.dev=1` et supprimés.

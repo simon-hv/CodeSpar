@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ProblemDetailResponse, ProblemListResponse } from '@mock-coding/shared';
+import { ProblemDetailResponse, ProblemListResponse } from '@codespar/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { defaultProblemRoots, loadProblems } from './loader.js';
@@ -55,7 +55,7 @@ describe('problem API', () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
 
   beforeAll(async () => {
-    tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-problems-'));
+    tmp = await mkdtemp(path.join(tmpdir(), 'codespar-problems-'));
     const seeds = path.join(tmp, 'problems');
     const generated = path.join(tmp, 'data', 'problems');
     await writeFixture(seeds, 'fixture-one', manifest('fixture-one'));

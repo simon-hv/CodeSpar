@@ -15,7 +15,7 @@ export class ClaudeSubscriptionProvider implements LlmProvider {
   constructor(private readonly model?: string) {}
 
   async complete(req: CompletionRequest): Promise<string> {
-    const cwd = path.join(tmpdir(), 'mock-coding-llm');
+    const cwd = path.join(tmpdir(), 'codespar-llm');
     await mkdir(cwd, { recursive: true });
     const abortController = new AbortController();
     const onAbort = () => abortController.abort();

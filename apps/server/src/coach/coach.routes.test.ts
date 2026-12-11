@@ -6,7 +6,7 @@ import {
   CoachReply,
   SessionResponse,
   type SessionEvent,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { saveSettings } from '../settings.js';
@@ -97,7 +97,7 @@ describe('coach (SPEC §7) with a fake provider', () => {
   let prompts: string[];
 
   beforeEach(async () => {
-    tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-coach-'));
+    tmp = await mkdtemp(path.join(tmpdir(), 'codespar-coach-'));
     dataDir = path.join(tmp, 'data');
     await writeCoachProblem(path.join(tmp, 'problems'));
     replies = [];

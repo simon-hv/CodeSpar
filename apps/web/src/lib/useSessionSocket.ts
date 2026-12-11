@@ -1,4 +1,4 @@
-import { SessionWsMessage } from '@mock-coding/shared';
+import { SessionWsMessage } from '@codespar/shared';
 import { useEffect, useRef } from 'react';
 import { wsUrl } from './api';
 

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { ProblemBug, ProblemManifest } from '@mock-coding/shared';
+import type { ProblemBug, ProblemManifest } from '@codespar/shared';
 
 export interface TopicDetection {
   /** Bug id, workspace path, or 'general'. Used as the escalation key. */

@@ -10,7 +10,7 @@ import type {
   SettingsTestResult,
   SettingsUpdate,
   SettingsView,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GeneratePage } from '../generate/GeneratePage';

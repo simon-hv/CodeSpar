@@ -15,7 +15,7 @@ import {
   type RunStreamMessage,
   type SessionWsMessage,
   type TerminalServerMessage,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { WebSocket } from 'ws';
 import { allowedOriginHosts, isAllowedOrigin } from './origin.js';

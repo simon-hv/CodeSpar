@@ -1,4 +1,4 @@
-import { TerminalServerMessage, type TerminalClientMessage } from '@mock-coding/shared';
+import { TerminalServerMessage, type TerminalClientMessage } from '@codespar/shared';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';

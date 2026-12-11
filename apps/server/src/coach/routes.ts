@@ -1,4 +1,4 @@
-import { CoachHistoryResponse, CoachReply, CoachRequest } from '@mock-coding/shared';
+import { CoachHistoryResponse, CoachReply, CoachRequest } from '@codespar/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { SessionError } from '../sessions/manager.js';
 import { allowedOriginHosts, isAllowedOrigin } from '../sessions/origin.js';

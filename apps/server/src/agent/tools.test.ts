@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { AgentServerMessage, SessionEventBody } from '@mock-coding/shared';
+import type { AgentServerMessage, SessionEventBody } from '@codespar/shared';
 import type { ContainerBackend } from '../sessions/backend.js';
 import { writeWorkspaceFile } from '../sessions/paths.js';
 import { ApprovalHub, executeTool, toolBaseName, toolsForMode, type ToolHost } from './tools.js';
@@ -78,7 +78,7 @@ async function approveProposal(
 }
 
 beforeAll(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-tools-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-tools-'));
   workspace = path.join(tmp, 'workspace');
   await mkdir(workspace, { recursive: true });
   await writeWorkspaceFile(workspace, 'src/a.ts', 'const a = 1;\nconst b = 2;\n');

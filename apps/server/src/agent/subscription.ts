@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk';
-import { AGENT_MCP_SERVER } from '@mock-coding/shared';
+import { AGENT_MCP_SERVER } from '@codespar/shared';
 import {
   TOOL_DESCRIPTIONS,
   executeTool,

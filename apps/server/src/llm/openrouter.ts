@@ -1,4 +1,4 @@
-import type { OpenRouterModel } from '@mock-coding/shared';
+import type { OpenRouterModel } from '@codespar/shared';
 import type { CompletionRequest, LlmProvider } from './provider.js';
 import { fromOpenAiUsage, type LlmUsage } from './usage.js';
 

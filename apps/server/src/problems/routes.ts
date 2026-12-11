@@ -2,7 +2,7 @@ import {
   ProblemDetailResponse,
   ProblemListResponse,
   toPublicProblem,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import type { FastifyInstance } from 'fastify';
 import { defaultProblemRoots, loadProblems, readBrief, type ProblemRoot } from './loader.js';
 

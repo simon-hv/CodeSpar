@@ -1,4 +1,4 @@
-import { AgentClientMessage, type AgentServerMessage } from '@mock-coding/shared';
+import { AgentClientMessage, type AgentServerMessage } from '@codespar/shared';
 import type { FastifyInstance } from 'fastify';
 import { SessionError, type SessionManager } from '../sessions/manager.js';
 import { allowedOriginHosts, isAllowedOrigin } from '../sessions/origin.js';

@@ -1,4 +1,4 @@
-import { DebriefModelOutput, type ProblemManifest } from '@mock-coding/shared';
+import { DebriefModelOutput, type ProblemManifest } from '@codespar/shared';
 import {
   formatProcessSnapshot,
   formatRecentEvents,
@@ -47,7 +47,7 @@ const OUTPUT_SHAPE = `{
 /** Static system prompt: no hidden data, so it cannot leak by construction. */
 export function buildDebriefSystemPrompt(): string {
   return [
-    'You are the hidden coach of mock-coding, an AI-assisted live-coding interview. A session just',
+    'You are the hidden coach of CodeSpar, an AI-assisted live-coding interview. A session just',
     'ended. Write the structured end-of-session debrief the candidate will read: an honest,',
     'specific assessment of how they worked, not a generic rubric fill-in.',
     '',

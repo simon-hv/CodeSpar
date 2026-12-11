@@ -1,7 +1,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
-import type { FileChangeKind } from '@mock-coding/shared';
+import type { FileChangeKind } from '@codespar/shared';
 import { isIgnoredPath } from './paths.js';
 
 export interface WorkspaceChange {

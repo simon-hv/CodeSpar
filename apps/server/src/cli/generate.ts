@@ -8,7 +8,7 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { Difficulty, GeneratorLanguage, type GenerateEvent } from '@mock-coding/shared';
+import { Difficulty, GeneratorLanguage, type GenerateEvent } from '@codespar/shared';
 import { dockerAvailable } from '../problems/docker.js';
 import { generateProblem, GeneratorError, type GenerateEventInput } from '../generator/pipeline.js';
 import { prepareGeneration } from '../generator/setup.js';

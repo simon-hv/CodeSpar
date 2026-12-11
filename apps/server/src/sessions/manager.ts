@@ -19,7 +19,7 @@ import {
   type SessionInfo,
   type SessionWsMessage,
   type TerminalServerMessage,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { z } from 'zod';
 import {
   REPO_ROOT,

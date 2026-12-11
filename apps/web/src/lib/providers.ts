@@ -1,4 +1,4 @@
-import type { LlmProviderKind, SettingsStatus } from '@mock-coding/shared';
+import type { LlmProviderKind, SettingsStatus } from '@codespar/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { api } from './api';

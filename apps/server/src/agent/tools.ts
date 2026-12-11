@@ -5,7 +5,7 @@ import type {
   AgentPanelMode,
   AgentServerMessage,
   SessionEventBody,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import {
   MAX_FILE_BYTES,
   readWorkspaceFile,
