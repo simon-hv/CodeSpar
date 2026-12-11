@@ -5,10 +5,33 @@
 CodeSpar gives you a small, realistic codebase with a few planted bugs and one feature to add,
 an IDE in the browser, and an AI coding agent to work with, the way more and more companies
 now run their coding rounds. A coach watches the session, gives hints on demand without
-spoiling the answer, and writes a graded debrief when you finish. You can also generate a new
-problem from a job offer, so you practise on the kind of product the company actually builds.
+spoiling the answer, and writes a graded debrief when you finish.
+
+- **Practise for the job you're applying to.** Paste the URL of a job offer, or just paste its
+  text (a job description, a LinkedIn post, a recruiter's email…), and CodeSpar generates a
+  problem in that company's business domain, in TypeScript or Python.
+- **Use your Claude subscription.** If you have Claude Pro or Max with Claude Code, CodeSpar
+  runs on it: no API key needed. An Anthropic API key or an OpenRouter key work too.
 
 ![A CodeSpar session: file tree, editor, brief and the agent panel in Ask mode](docs/images/session.png)
+
+## Contents
+
+- [Why](#why)
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Install and run](#install-and-run)
+  - [Configuration](#configuration) · [Where your data lives](#where-your-data-lives) ·
+    [Access from another machine](#access-from-another-machine)
+- [Providers and models](#providers-and-models)
+  - [Claude subscription](#claude-subscription) · [Anthropic API key](#anthropic-api-key) ·
+    [OpenRouter](#openrouter) · [Token usage](#token-usage)
+- [Problems](#problems)
+  - [Generate a problem from a job offer](#generate-a-problem-from-a-job-offer-url-or-text) ·
+    [Validate a problem](#validate-a-problem) · [Problem format](#problem-format)
+- [Development](#development) · [Contributing](#contributing)
+- [License](#license)
 
 ## Why
 
@@ -20,9 +43,15 @@ are calibrated: [`docs/RESEARCH-real-interviews.md`](docs/RESEARCH-real-intervie
 
 ## Features
 
-- **Problems as packages**: a small project (≈ 10–25 files, 500–1500 lines) in TypeScript or
-  Python with 2–4 bugs and one feature, a brief written as support tickets, visible tests, and
-  hidden tests used for grading. Two seed problems are included.
+- **Problems generated from a job offer**: give a job offer URL or paste any text that
+  describes the role (job description, post, email). CodeSpar researches the company, designs
+  a problem in its business domain, and validates it in Docker before saving it. See
+  [Generate a problem](#generate-a-problem-from-a-job-offer-url-or-text).
+- **Problems sized like real rounds**: a small project you can find your way around in a few
+  minutes (a few hundred lines, roughly 5–15 source and test files, scaled with seniority and
+  duration) in TypeScript or Python, with planted bugs and one feature, a brief written as
+  support tickets, visible tests, and hidden tests used for grading. Two seed problems are
+  included.
 - **IDE in the browser**: file tree, search, Monaco editor (tabs, go to definition, change
   markers), a real terminal, Run/Test buttons, resizable panes.
 - **One Docker container per session**: offline by default, non-root, memory/CPU/PID limits,
@@ -36,8 +65,8 @@ are calibrated: [`docs/RESEARCH-real-interviews.md`](docs/RESEARCH-real-intervie
   tests run, and the coach scores six axes (exploration, debugging method, agent usage,
   verification, code quality, time management) with three things to improve. The report hides
   spoilers until you click **Show solution**. Past sessions are kept in a history page.
-- **Problem generator**: paste a job offer (URL or text); CodeSpar researches the company,
-  designs a problem in its business domain, and validates it in Docker before saving it.
+- **Runs on your Claude subscription** (Pro/Max with Claude Code), or on an Anthropic API key or
+  an OpenRouter key. See [Providers and models](#providers-and-models).
 
 ![The problem list](docs/images/problems.png)
 
@@ -173,7 +202,8 @@ OpenRouter; there is no direct integration.
 
 ### Claude subscription
 
-CodeSpar drives the official Claude Code CLI through the
+**This is the default provider: if you have a Claude Pro or Max plan, you don't need an API
+key.** CodeSpar drives the official Claude Code CLI through the
 [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview). It needs:
 
 1. [Claude Code](https://code.claude.com/docs/en/setup) installed on the machine that runs the
@@ -233,9 +263,17 @@ Two seed problems ship in `problems/`:
 > on a problem, don't browse those files. Generated problems go to `data/problems/`, outside
 > the tracked tree, for the same reason.
 
-### Generate a problem from a job offer
+### Generate a problem from a job offer (URL or text)
 
-In the UI: paste the offer URL or text in the box on the Problems page (or open **New
+This is the main way to get new problems: practise on the kind of product the company you're
+applying to actually builds. The input can be:
+
+- **the URL of a job offer** (careers page, job board), or
+- **any text you paste**: a copied job description, a LinkedIn post, a recruiter's email, a
+  few lines about the company and the role. Pasting the text is also the fallback when a job
+  board blocks automated access.
+
+In the UI: paste the URL or the text in the box on the Problems page (or open **New
 problem** in the left bar), check the language (TypeScript or Python), difficulty and duration,
 then **Generate**. The job runs on the server, so you can close the tab; progress streams into
 the page without revealing the bugs, and a run takes several minutes. The result is saved to
@@ -248,9 +286,9 @@ pnpm generate --offer https://example.com/jobs/123
 pnpm generate --offer ./offer.txt --language python --difficulty hard --duration 60 --rounds 4
 ```
 
-The generator fetches the offer and a few public pages about the company (with SSRF
-protection), so it needs network access. Some job boards block automated access; paste the
-text instead.
+`--offer` takes a URL or a path to a text file holding the pasted offer. The generator fetches
+the offer (for a URL) and a few public pages about the company (with SSRF protection), so it
+needs network access.
 
 ### Validate a problem
 
