@@ -118,4 +118,52 @@ describe('AgentPanel', () => {
     // Mode is untouched: the empty-state still describes Agent mode.
     expect(screen.getByRole('radio', { name: 'Agent' }).getAttribute('aria-checked')).toBe('true');
   });
+
+  // Regression: text streamed after a tool block was appended to the assistant bubble that
+  // preceded the block, so it rendered above the command and the chat seemed to stop there.
+  const COMMAND = 'cd /workspace && python -m pytest tests/test_routing.py -q 2>&1 | tail -20';
+  const approvedCommandTurn = (): AgentServerMessage[] => [
+    { type: 'text', delta: 'Let me run the tests.', seq: 1 },
+    {
+      type: 'tool_call',
+      callId: 'c1',
+      tool: 'run_command',
+      input: { command: COMMAND },
+      state: 'running',
+      seq: 2,
+    },
+    { type: 'proposal', proposalId: 'p1', kind: 'command', command: COMMAND, seq: 3 },
+    { type: 'approval_resolved', proposalId: 'p1', decision: 'approved', decisionMs: 900, seq: 4 },
+    { type: 'tool_output', callId: 'c1', chunk: '5 passed', seq: 5 },
+    { type: 'tool_result', callId: 'c1', output: '5 passed', isError: false, seq: 6 },
+    { type: 'text', delta: 'All tests ', seq: 7 },
+    { type: 'text', delta: 'pass now.', seq: 8 },
+  ];
+
+  const expectAfterCommand = () => {
+    const before = screen.getByText('Let me run the tests.');
+    const after = screen.getByText('All tests pass now.');
+    expect(before.textContent).toBe('Let me run the tests.');
+    const command = screen.getAllByText(COMMAND).at(-1)!;
+    const follows = (a: Node, b: Node) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(before, command)).toBe(true);
+    expect(follows(command, after)).toBe(true);
+  };
+
+  it('renders text produced after an approved command below the command block', () => {
+    renderPanel();
+    server(ready);
+    ask('Run the routing tests');
+    for (const msg of approvedCommandTurn()) server(msg);
+    expectAfterCommand();
+  });
+
+  it('keeps that order when a reloaded tab gets the running turn replayed', () => {
+    renderPanel();
+    // A fresh tab joining a running turn: `ready` (busy) then the turn's messages replayed.
+    server({ ...ready, busy: true });
+    for (const msg of approvedCommandTurn()) server(msg);
+    expectAfterCommand();
+  });
 });

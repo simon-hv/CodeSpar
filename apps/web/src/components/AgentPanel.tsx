@@ -177,6 +177,9 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
         break;
       }
       case 'tool_call':
+        // A tool/proposal block closes the streaming bubble: text after it gets a new bubble
+        // below the block instead of being appended to the one above it.
+        assistantId.current = null;
         setItems((prev: Item[]) => {
           const existing = prev.find(
             (item): item is ToolItem => item.kind === 'tool' && item.callId === msg.callId,
@@ -213,6 +216,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
         );
         break;
       case 'tool_result':
+        assistantId.current = null;
         setItems((prev) => {
           const existing = prev.find(
             (item): item is ToolItem => item.kind === 'tool' && item.callId === msg.callId,
@@ -240,6 +244,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
         });
         break;
       case 'proposal':
+        assistantId.current = null;
         setItems((prev) => [
           ...prev,
           {
