@@ -29,6 +29,7 @@ import { TopBar } from '../components/TopBar';
 import { api } from '../lib/api';
 import { initialTabs, isDirty, tabsReducer } from '../lib/editorTabs';
 import { navigate } from '../lib/router';
+import { useCloseTabShortcut } from '../lib/shortcuts';
 import type { TimerPhase } from '../lib/timer';
 import { useSessionSocket } from '../lib/useSessionSocket';
 import { useWorkspaceModels } from '../lib/useWorkspaceModels';
@@ -190,6 +191,13 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [saveFile]);
 
+  // Ctrl/Cmd+W (installed app / fullscreen only, see lib/shortcuts) and Ctrl/Cmd+Alt+W close
+  // the active tab like its ×.
+  useCloseTabShortcut(() => {
+    const active = tabsRef.current.active;
+    if (active) closeTab(active);
+  });
+
   // ---------------------------------------------------------------- side bar (Explorer / Search)
   const [sideView, setSideView] = useState<SideView>('explorer');
   const [searchFocus, setSearchFocus] = useState(0);
@@ -246,13 +254,15 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
   });
   const refreshIndexed = workspaceIndex.refresh;
 
-  const anyDirty = tabsState.tabs.some(isDirty);
+  // While the session runs, ask before leaving the page: in a normal browser tab, Ctrl/Cmd+W
+  // cannot be intercepted and would otherwise close the whole session without warning (unsaved
+  // edits are covered too: they only exist while live). No guard once the session has ended.
   useEffect(() => {
-    if (!anyDirty) return;
+    if (!live) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [anyDirty]);
+  }, [live]);
 
   // ---------------------------------------------------------------- live updates
   const treeRefresh = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
