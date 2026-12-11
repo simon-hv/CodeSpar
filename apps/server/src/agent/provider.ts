@@ -1,4 +1,4 @@
-import type { LlmProviderKind, Settings } from '@mock-coding/shared';
+import type { LlmProviderKind, Settings } from '@codespar/shared';
 import { resolveModel } from '../settings.js';
 import type { LlmUsage } from '../llm/usage.js';
 import { createApiKeyProvider } from './api-key.js';

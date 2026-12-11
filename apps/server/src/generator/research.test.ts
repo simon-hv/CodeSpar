@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { GenerateEvent } from '@mock-coding/shared';
+import { GenerateEvent } from '@codespar/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fetchPage, FetchPageError, type FetchedPage, type Transport } from '../net/fetcher.js';
 import type { ValidationReport } from '../problems/validate.js';

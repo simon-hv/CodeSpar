@@ -1,4 +1,4 @@
-import type { SessionInfo } from '@mock-coding/shared';
+import type { SessionInfo } from '@codespar/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { AppShell, Link, SectionHeader } from '../components/AppShell';

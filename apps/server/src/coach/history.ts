@@ -1,4 +1,4 @@
-import type { CoachHistoryEntry, SessionEvent } from '@mock-coding/shared';
+import type { CoachHistoryEntry, SessionEvent } from '@codespar/shared';
 
 /**
  * Builds the Coach tab history from the event log. Requests and answers are paired by

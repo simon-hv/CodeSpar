@@ -9,7 +9,7 @@ import {
   type LlmProviderKind,
   type SettingsTestRequest,
   type SettingsUpdate,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { REPO_ROOT } from './problems/loader.js';
 
 /**

@@ -1,7 +1,7 @@
 import { cp, mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import type { DebriefTests, TestRun } from '@mock-coding/shared';
+import type { DebriefTests, TestRun } from '@codespar/shared';
 import type { CapturedRun, SessionManager } from '../sessions/manager.js';
 
 export interface GradingResult {

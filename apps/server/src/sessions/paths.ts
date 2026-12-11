@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { WorkspacePath, type FileEntry } from '@mock-coding/shared';
+import { WorkspacePath, type FileEntry } from '@codespar/shared';
 
 /**
  * Host-side access to a session workspace (the bind-mounted directory). The container user can

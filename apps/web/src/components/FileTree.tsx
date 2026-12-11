@@ -1,4 +1,4 @@
-import type { FileEntry } from '@mock-coding/shared';
+import type { FileEntry } from '@codespar/shared';
 import { useMemo, useState } from 'react';
 import { buildTree, type TreeNode } from '../lib/tree';
 import { PaneHeader } from './PaneHeader';

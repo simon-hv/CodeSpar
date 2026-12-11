@@ -22,7 +22,7 @@ const opts = (query: string, o: Partial<SearchOptions> = {}): SearchOptions => (
 });
 
 beforeAll(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-search-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-search-'));
   root = path.join(tmp, 'ws');
   await mkdir(path.join(root, 'src'), { recursive: true });
   await writeFile(

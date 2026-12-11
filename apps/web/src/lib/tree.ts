@@ -1,4 +1,4 @@
-import type { FileEntry } from '@mock-coding/shared';
+import type { FileEntry } from '@codespar/shared';
 
 export interface TreeNode {
   name: string;

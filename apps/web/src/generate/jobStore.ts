@@ -1,4 +1,4 @@
-import { GenerateJobList, type GenerateJobInputs } from '@mock-coding/shared';
+import { GenerateJobList, type GenerateJobInputs } from '@codespar/shared';
 import { useQuery } from '@tanstack/react-query';
 
 /**

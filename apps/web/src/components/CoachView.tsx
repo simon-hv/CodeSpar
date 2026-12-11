@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CoachHistoryEntry, CoachHistoryResponse, CoachReply } from '@mock-coding/shared';
+import type { CoachHistoryEntry, CoachHistoryResponse, CoachReply } from '@codespar/shared';
 import { useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { useStickToBottom } from '../lib/useStickToBottom';

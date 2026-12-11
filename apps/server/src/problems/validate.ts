@@ -116,7 +116,7 @@ export async function validateProblem(
   }
 
   const { manifest } = problem;
-  const tmp = await mkdtemp(path.join(tmpdir(), `mock-coding-validate-${manifest.id}-`));
+  const tmp = await mkdtemp(path.join(tmpdir(), `codespar-validate-${manifest.id}-`));
   try {
     // 2. Image.
     let image: string;

@@ -6,7 +6,7 @@ import {
   type GenerateJobStatus,
   type GenerateJobSummary,
   type GenerateRequest,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import {
   generateProblem,
   GeneratorError,

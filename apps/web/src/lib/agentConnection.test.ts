@@ -1,4 +1,4 @@
-import type { AgentServerMessage } from '@mock-coding/shared';
+import type { AgentServerMessage } from '@codespar/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createAgentConnection,

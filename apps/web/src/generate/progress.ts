@@ -1,9 +1,4 @@
-import type {
-  CompanyProfile,
-  GenerateEvent,
-  GenerateStep,
-  OfferSummary,
-} from '@mock-coding/shared';
+import type { CompanyProfile, GenerateEvent, GenerateStep, OfferSummary } from '@codespar/shared';
 
 /** UI state derived from the (spoiler-free) generator event stream. */
 export interface StepRow {

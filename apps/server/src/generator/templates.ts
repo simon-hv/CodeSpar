@@ -1,4 +1,4 @@
-import type { GeneratorLanguage } from '@mock-coding/shared';
+import type { GeneratorLanguage } from '@codespar/shared';
 
 /**
  * Fixed runtime scaffolding per language. The model writes source + tests only; build files,

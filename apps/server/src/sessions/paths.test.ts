@@ -15,7 +15,7 @@ let root: string;
 let outside: string;
 
 beforeEach(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-paths-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-paths-'));
   root = path.join(tmp, 'workspace');
   outside = path.join(tmp, 'secret');
   await mkdir(path.join(root, 'src'), { recursive: true });

@@ -1,4 +1,4 @@
-import type { AgentClientMessage, AgentServerMessage } from '@mock-coding/shared';
+import type { AgentClientMessage, AgentServerMessage } from '@codespar/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { wsUrl } from './api';
 import { createAgentConnection, type AgentConnection, type SocketLike } from './agentConnection';

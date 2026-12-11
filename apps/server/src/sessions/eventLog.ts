@@ -1,6 +1,6 @@
 import { appendFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { SessionEvent, SessionEventBody } from '@mock-coding/shared';
+import { SessionEvent, SessionEventBody } from '@codespar/shared';
 import { createTwoFilesPatch } from 'diff';
 
 export const EVENTS_FILE = 'events.jsonl';

@@ -50,12 +50,12 @@ importers:
       '@anthropic-ai/sdk':
         specifier: ^1.18.0
         version: 1.18.0(zod@4.6.7)
+      '@codespar/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@fastify/websocket':
         specifier: ^11.3.8
         version: 11.3.8
-      '@mock-coding/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       diff:
         specifier: ^8.0.4
         version: 8.0.4
@@ -87,15 +87,15 @@ importers:
 
   apps/web:
     dependencies:
+      '@codespar/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@fontsource-variable/inter':
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource-variable/jetbrains-mono':
         specifier: ^5.3.1
         version: 5.3.1
-      '@mock-coding/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       '@monaco-editor/react':
         specifier: ^4.7.0
         version: 4.7.0(monaco-editor@0.58.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

@@ -1,4 +1,4 @@
-import type { ProblemBug, ProblemManifest, SessionEvent } from '@mock-coding/shared';
+import type { ProblemBug, ProblemManifest, SessionEvent } from '@codespar/shared';
 import {
   buildProcessSnapshot,
   formatProcessSnapshot,
@@ -24,7 +24,7 @@ export interface CoachPromptInputs {
 /** Static system prompt: no hidden data, so it cannot leak by construction. */
 export function buildCoachSystemPrompt(): string {
   return [
-    'You are the hidden coach of mock-coding, an AI-assisted live-coding interview. You are the',
+    'You are the hidden coach of CodeSpar, an AI-assisted live-coding interview. You are the',
     "interviewer's observer: you see the hidden problem data, the session event log and the",
     "candidate's current diff, and you answer the candidate's on-demand questions with short hints.",
     "The candidate's own agent is a separate assistant; you are not it and you do not see their screen.",

@@ -1,7 +1,7 @@
 import { mkdir, open, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { SessionEvent, type SessionEvent as SessionEventValue } from '@mock-coding/shared';
-import type { ProblemManifest } from '@mock-coding/shared';
+import { SessionEvent, type SessionEvent as SessionEventValue } from '@codespar/shared';
+import type { ProblemManifest } from '@codespar/shared';
 import type { SessionManager } from '../sessions/manager.js';
 import { readEvents } from '../sessions/eventLog.js';
 import { buildObserverNote, buildProcessSnapshot, type ProcessSnapshot } from './context.js';

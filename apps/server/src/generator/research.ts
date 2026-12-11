@@ -1,4 +1,4 @@
-import type { CompanyProfile } from '@mock-coding/shared';
+import type { CompanyProfile } from '@codespar/shared';
 import { fetchPage, type FetchedPage, type FetchPageOptions } from '../net/fetcher.js';
 import type { CompanyResearch, OfferAnalysis } from './design.js';
 import { htmlToText } from './offer.js';

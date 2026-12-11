@@ -18,7 +18,7 @@ import {
   type SessionEvent,
   type SessionWsMessage,
   type TerminalServerMessage,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { readEvents } from './eventLog.js';
@@ -31,7 +31,7 @@ let backend: ReturnType<typeof fakeBackend>;
 let dataDir: string;
 
 beforeAll(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-sessions-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-sessions-'));
   dataDir = path.join(tmp, 'data');
   await writeSessionFixture(path.join(tmp, 'problems'), 'fixture-py');
   backend = fakeBackend();

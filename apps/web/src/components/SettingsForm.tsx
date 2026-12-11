@@ -5,7 +5,7 @@ import type {
   SettingsTestRequest,
   SettingsUpdate,
   SettingsView,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useMemo, useState } from 'react';
 import { api } from '../lib/api';

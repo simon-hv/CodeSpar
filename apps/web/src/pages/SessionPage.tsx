@@ -5,7 +5,7 @@ import {
   type SessionEndReason,
   type SessionInfo,
   type SessionWsMessage,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Group, Panel } from 'react-resizable-panels';
@@ -419,7 +419,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
   const [timeUpPrompt, setTimeUpPrompt] = useState(false);
   const [ending, setEnding] = useState(false);
   const [extending, setExtending] = useState(false);
-  const timeUpKey = `mock-coding:timeup-dismissed:${sessionId}`;
+  const timeUpKey = `codespar:timeup-dismissed:${sessionId}`;
 
   const endSession = useCallback(async () => {
     setEnding(true);
