@@ -11,10 +11,15 @@ type Status = 'connecting' | 'open' | 'closed';
 /**
  * Interactive shell in the session container (`/ws/sessions/:id/terminal`). Stays mounted while
  * hidden so the scrollback survives tab switches; refits when it becomes visible or resizes.
+ *
+ * The session opens on another tab, so the host is often hidden at mount. xterm measures the
+ * character cell on `open()` and a hidden host measures 0, which leaves the fit addon unable to
+ * size the terminal (stuck at 80x24). So the terminal is attached to the DOM on first show; the
+ * shell connects right away and its output is buffered until then.
  */
 export function TerminalView({ sessionId, visible }: { sessionId: string; visible: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const termRef = useRef<{ term: Terminal; fit: FitAddon } | null>(null);
+  const termRef = useRef<{ term: Terminal; fit: FitAddon; attach: () => void } | null>(null);
   const [status, setStatus] = useState<Status>('connecting');
   const [generation, setGeneration] = useState(0);
 
@@ -24,10 +29,23 @@ export function TerminalView({ sessionId, visible }: { sessionId: string; visibl
     const term = new Terminal({ ...XTERM_OPTIONS, cursorBlink: true });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.open(host);
-    termRef.current = { term, fit };
-    safeFit(fit, host);
-    const stopObserving = observeFit(fit, host);
+    let stopObserving = () => {};
+    let attached = false;
+    const attach = () => {
+      if (attached || host.clientWidth === 0 || host.clientHeight === 0) return;
+      attached = true;
+      term.open(host);
+      safeFit(fit, host);
+      stopObserving = observeFit(fit, host);
+    };
+    termRef.current = { term, fit, attach };
+    attach();
+    // Also attach when the host first gets a size (e.g. bottom panel expanded from 0 height).
+    const pending = new ResizeObserver(() => {
+      attach();
+      if (attached) pending.disconnect();
+    });
+    if (!attached) pending.observe(host);
 
     let ws: WebSocket | undefined;
     const send = (msg: TerminalClientMessage) => {
@@ -71,6 +89,7 @@ export function TerminalView({ sessionId, visible }: { sessionId: string; visibl
 
     return () => {
       clearTimeout(connectTimer);
+      pending.disconnect();
       stopObserving();
       onData.dispose();
       onResize.dispose();
@@ -89,6 +108,7 @@ export function TerminalView({ sessionId, visible }: { sessionId: string; visibl
     const host = hostRef.current;
     if (!t || !host) return;
     const id = requestAnimationFrame(() => {
+      t.attach();
       safeFit(t.fit, host);
       t.term.focus();
     });

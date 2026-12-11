@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BottomPanel, type BottomPanelProps } from './BottomPanel';
-import { BOTTOM_TABS, type BottomTab } from './bottomTabs';
+import { BOTTOM_TABS, DEFAULT_BOTTOM_TAB, type BottomTab } from './bottomTabs';
 
 afterEach(cleanup);
 
@@ -30,6 +30,13 @@ function Harness(props: Partial<BottomPanelProps>) {
 }
 
 const visiblePanel = () => screen.getAllByRole('tabpanel').find((p) => !p.hidden);
+
+describe('bottom tabs', () => {
+  it('opens sessions on the Brief tab and keeps the tab order', () => {
+    expect(DEFAULT_BOTTOM_TAB).toBe('Brief');
+    expect([...BOTTOM_TABS]).toEqual(['Terminal', 'Output', 'Brief', 'Coach']);
+  });
+});
 
 describe('BottomPanel', () => {
   it('renders the four tabs with Terminal selected', () => {
