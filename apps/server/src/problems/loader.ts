@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ProblemManifest, type ProblemSource } from '@mock-coding/shared';
+import { ProblemManifest, type ProblemSource } from '@codespar/shared';
 import { parse as parseYaml } from 'yaml';
 
 /** Repo root (apps/server/src/problems → ../../../..). Override with MOCK_CODING_ROOT. */

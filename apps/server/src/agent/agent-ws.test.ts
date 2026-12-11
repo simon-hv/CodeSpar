@@ -8,7 +8,7 @@ import {
   AgentServerMessage,
   type AgentClientMessage,
   type AgentServerMessage as ClientMessage,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { buildApp } from '../app.js';
 import { readEvents } from '../sessions/eventLog.js';
 import { CANARY, fakeBackend, writeSessionFixture } from '../sessions/testFixtures.js';
@@ -144,7 +144,7 @@ async function createSession(problemId: string): Promise<{ id: string; dir: stri
 }
 
 beforeAll(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-agent-ws-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-agent-ws-'));
   dataDir = path.join(tmp, 'data');
   problemsDir = path.join(tmp, 'problems');
   await writeSessionFixture(problemsDir, 'fixture-py');

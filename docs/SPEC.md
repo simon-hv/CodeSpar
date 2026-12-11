@@ -1,4 +1,4 @@
-# mock-coding — spec v1
+# CodeSpar — spec v1
 
 A web app to practise **AI-assisted live-coding interviews**: a small project with planted
 bugs plus a small feature to add, solved in an IDE-like UI with an AI agent, while a hidden
@@ -107,7 +107,8 @@ Rules:
 - `POST /api/sessions {problemId}` → copies `workspace/` into `data/sessions/<id>/workspace`,
   builds (cached) the problem image, starts one container: workspace bind-mounted at
   `/workspace`, `--network none` (unless the manifest says otherwise), memory/CPU/pids limits,
-  non-root user, label `mock-coding.session=<id>`. Hidden files are never mounted.
+  non-root user, label `codespar.session=<id>`. Hidden files are never mounted. Orphan reaping
+  also removes containers with the pre-rename labels `mock-coding.session`/`mock-coding.instance`.
 - Git baseline: every problem image gets git at build time (`GIT_INSTALL_STEP` in
   `problems/docker.ts`: apt `--no-install-recommends` + lists cleaned, or `apk --no-cache`; put
   before the workspace `COPY`, appended after `USER root` to a custom Dockerfile). The step is

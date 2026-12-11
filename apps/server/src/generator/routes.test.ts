@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { GenerateEvent, GenerateJobList } from '@mock-coding/shared';
+import { GenerateEvent, GenerateJobList } from '@codespar/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { fakeBackend } from '../sessions/testFixtures.js';

@@ -1,4 +1,4 @@
-import { GeneratorLanguage, ProblemId } from '@mock-coding/shared';
+import { GeneratorLanguage, ProblemId } from '@codespar/shared';
 import { z } from 'zod';
 
 /** Step 1 — offer analysis (public parts end up in the `offer` progress event). */

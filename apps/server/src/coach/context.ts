@@ -1,7 +1,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createTwoFilesPatch } from 'diff';
-import type { ProblemBug, ProblemManifest, SessionEvent } from '@mock-coding/shared';
+import type { ProblemBug, ProblemManifest, SessionEvent } from '@codespar/shared';
 
 /**
  * Everything the coach needs beyond the question: the hidden problem data, the event log as a

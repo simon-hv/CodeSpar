@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import type { CoachHistoryEntry, CoachReply, CoachSource, Settings } from '@mock-coding/shared';
+import type { CoachHistoryEntry, CoachReply, CoachSource, Settings } from '@codespar/shared';
 import { loadSettings, resolveModel, settingsStatus } from '../settings.js';
 import { addUsage, emptyUsage, recordUsage, type LlmUsage } from '../llm/usage.js';
 import { readBrief } from '../problems/loader.js';

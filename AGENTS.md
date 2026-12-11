@@ -1,4 +1,4 @@
-# mock-coding — agent instructions
+# CodeSpar — agent instructions
 
 Web app to practise AI-assisted live-coding interviews. **Read `docs/SPEC.md` first**: it is
 the source of truth for layout, stack, problem format, runner, agent, coach and generator.
@@ -18,7 +18,7 @@ If your task contradicts the spec, follow the task and say so in your summary.
 - **Do not open/read files under `problems/*/hidden/` or `data/problems/` unless your task is
   about problems/validation/generation** (Simon solves these problems; keep them unspoiled
   in summaries too — never paste bug lists or solutions into task summaries).
-- Docker: label everything you create `mock-coding.dev=1`; remove the containers you started
+- Docker: label everything you create `codespar.dev=1`; remove the containers you started
   before finishing. Official `node`/`python` images only (Pi 5 has 16 KB pages: jemalloc-based
   images crash). The host is arm64.
 - Never read, print, copy or create dotenv files (a hook blocks it). Settings and API keys

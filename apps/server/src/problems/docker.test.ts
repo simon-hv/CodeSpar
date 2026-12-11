@@ -8,7 +8,7 @@ import { loadProblems, type LoadedProblem } from './loader.js';
 
 let tmp: string;
 beforeEach(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-dockerfile-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-dockerfile-'));
 });
 afterEach(async () => {
   await rm(tmp, { recursive: true, force: true });

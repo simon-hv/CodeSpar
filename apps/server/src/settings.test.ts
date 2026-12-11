@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { SettingsView } from '@mock-coding/shared';
+import { SettingsView } from '@codespar/shared';
 import {
   applySettingsUpdate,
   applyTestRequest,
@@ -21,7 +21,7 @@ import {
 let tmp: string;
 
 beforeAll(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-settings-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-settings-'));
 });
 
 afterAll(async () => {

@@ -1,6 +1,6 @@
-import type { DebriefReport, DebriefTests, ProblemManifest } from '@mock-coding/shared';
-import { PublicDebriefReport } from '@mock-coding/shared';
-import type { PublicTestRun } from '@mock-coding/shared';
+import type { DebriefReport, DebriefTests, ProblemManifest } from '@codespar/shared';
+import { PublicDebriefReport } from '@codespar/shared';
+import type { PublicTestRun } from '@codespar/shared';
 import type { ProcessSnapshot } from '../coach/context.js';
 
 /**

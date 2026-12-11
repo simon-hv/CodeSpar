@@ -1,4 +1,4 @@
-import { AnthropicProviderKind, SettingsTestRequest, SettingsUpdate } from '@mock-coding/shared';
+import { AnthropicProviderKind, SettingsTestRequest, SettingsUpdate } from '@codespar/shared';
 import type { FastifyInstance } from 'fastify';
 import { listProviderModels, type SubscriptionModelLister } from './llm/anthropicModels.js';
 import { listToolModels } from './llm/openrouter.js';

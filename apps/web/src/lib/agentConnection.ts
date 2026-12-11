@@ -1,4 +1,4 @@
-import { AgentServerMessage, type AgentClientMessage } from '@mock-coding/shared';
+import { AgentServerMessage, type AgentClientMessage } from '@codespar/shared';
 
 /**
  * Resilient client for `/ws/sessions/:id/agent` (SPEC §6, connection resilience). Framework-free

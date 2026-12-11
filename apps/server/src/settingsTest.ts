@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { SettingsTestResult, type Settings } from '@mock-coding/shared';
+import { SettingsTestResult, type Settings } from '@codespar/shared';
 import { createSubscriptionProvider } from './agent/subscription.js';
 import { ApprovalHub, type ToolHost } from './agent/tools.js';
 import { checkOpenRouterKey, listToolModels } from './llm/openrouter.js';
@@ -100,7 +100,7 @@ async function testSubscription(settings: Settings) {
     };
   }
 
-  const tmp = await mkdtemp(path.join(os.tmpdir(), 'mock-coding-settings-'));
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'codespar-settings-'));
   try {
     const host: ToolHost = {
       sessionId: 'settings-test',

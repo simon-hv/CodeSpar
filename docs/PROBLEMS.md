@@ -34,8 +34,8 @@ stay server-side. Tested in `apps/server/src/problems/routes.test.ts` (canary st
 
 - The build context is **always `workspace/`** (never the problem folder), so `hidden/` can't
   end up in an image that a candidate container runs.
-- Tag: `mock-coding-problem/<id>:<sha256(Dockerfile + workspace)[:16]>`, labelled
-  `mock-coding.dev=1`; reused when unchanged (the session runner can call
+- Tag: `codespar-problem/<id>:<sha256(Dockerfile + workspace)[:16]>`, labelled
+  `codespar.dev=1`; reused when unchanged (the session runner can call
   `buildProblemImage`).
 - Generated Dockerfile for `runtime.image`: `FROM image; WORKDIR /workspace; COPY . ;
   RUN setup`.
@@ -57,7 +57,7 @@ stay server-side. Tested in `apps/server/src/problems/routes.test.ts` (canary st
 
 Test containers mirror sessions: `/workspace` bind mount of a temp copy, `--network` from the
 manifest (`none` by default), 1 GB / 2 CPUs / 512 pids, `--cap-drop ALL`,
-`no-new-privileges`, host uid:gid, labels `mock-coding.dev=1` + `mock-coding.validate=1`,
+`no-new-privileges`, host uid:gid, labels `codespar.dev=1` + `codespar.validate=1`,
 `--rm` plus a `docker rm -f` in `finally` (and on timeout).
 
 ## Writing a problem

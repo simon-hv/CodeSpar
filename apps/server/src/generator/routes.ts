@@ -3,7 +3,7 @@ import {
   GenerateJobList,
   GenerateJobResponse,
   GenerateRequest,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { JobBusyError, type GeneratorJobs } from './jobs.js';
 

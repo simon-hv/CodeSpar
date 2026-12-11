@@ -10,7 +10,7 @@ import {
   type AgentTurnMessage,
   type OpenFileContext,
   type Settings,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import type { ContainerBackend } from '../sessions/backend.js';
 import { dockerBackend } from '../sessions/backend.js';
 import { SessionError, type SessionManager } from '../sessions/manager.js';

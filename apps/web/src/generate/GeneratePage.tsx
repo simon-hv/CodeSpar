@@ -8,7 +8,7 @@ import {
   type GenerateJobSummary,
   type GenerateRequest,
   type GeneratorLanguage,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { AppShell, Link } from '../components/AppShell';
 import { ui } from '../components/buttonStyles';

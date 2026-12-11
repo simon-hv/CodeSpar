@@ -1,7 +1,7 @@
 import { DiffEditor } from '@monaco-editor/react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { AgentAutoAccept, AgentServerMessage, LlmProviderKind } from '@mock-coding/shared';
+import type { AgentAutoAccept, AgentServerMessage, LlmProviderKind } from '@codespar/shared';
 import { useProviderStatus } from '../lib/providers';
 import { useCallback, useRef, useState } from 'react';
 import { agentActivity } from '../lib/agentActivity';

@@ -7,7 +7,7 @@ import {
   SessionListResponse,
   SessionResponse,
   resolveDebriefWeights,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { fakeBackend } from '../sessions/testFixtures.js';
@@ -433,7 +433,7 @@ describe('debrief (SPEC §7)', () => {
   const reportPath = (id: string) => path.join(dataDir, 'sessions', id, 'report.json');
 
   beforeEach(async () => {
-    tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-debrief-'));
+    tmp = await mkdtemp(path.join(tmpdir(), 'codespar-debrief-'));
     dataDir = path.join(tmp, 'data');
     await writeFixture(path.join(tmp, 'problems'));
     await writeParaphraseFixture(path.join(tmp, 'problems'));

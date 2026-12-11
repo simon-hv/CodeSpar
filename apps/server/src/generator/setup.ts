@@ -1,4 +1,4 @@
-import type { GenerateRequest } from '@mock-coding/shared';
+import type { GenerateRequest } from '@codespar/shared';
 import { createProvider } from '../llm/provider.js';
 import { loadProblems, REPO_ROOT } from '../problems/loader.js';
 import { defaultDataDir, loadSettings, requireReady } from '../settings.js';

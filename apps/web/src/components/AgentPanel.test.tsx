@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { AgentClientMessage, AgentServerMessage } from '@mock-coding/shared';
+import type { AgentClientMessage, AgentServerMessage } from '@codespar/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentPanel } from './AgentPanel';
 
