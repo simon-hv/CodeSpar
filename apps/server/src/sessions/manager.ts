@@ -29,7 +29,7 @@ import {
   type ProblemRoot,
 } from '../problems/loader.js';
 import { dockerBackend, type ContainerBackend } from './backend.js';
-import { newRunId, runWrapper } from './container.js';
+import { GIT_BASELINE_SCRIPT, newRunId, runWrapper } from './container.js';
 import { EventLog, fileDiff } from './eventLog.js';
 import {
   IGNORED_DIRS,
@@ -207,6 +207,7 @@ export class SessionManager {
         network: problem.manifest.runtime.network,
       });
       meta.containerId = containerId;
+      await this.gitBaseline(id, containerId);
       meta.status = 'running';
       await this.saveMeta(dir, meta);
 
@@ -246,6 +247,27 @@ export class SessionManager {
       if (containerId) await this.backend.remove(containerId).catch(() => undefined);
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
       throw err;
+    }
+  }
+
+  /**
+   * SPEC §4: makes /workspace a git repo with one `baseline` commit of the public workspace, before
+   * the candidate or the agent can touch it. Best effort: a failure only costs the repo (logged).
+   */
+  private async gitBaseline(sessionId: string, containerId: string): Promise<void> {
+    let output = '';
+    try {
+      const handle = await this.backend.execStream(
+        containerId,
+        ['sh', '-c', GIT_BASELINE_SCRIPT],
+        [],
+        (s) => (output += s),
+      );
+      const code = await handle.done;
+      if (code !== 0)
+        this.log.warn({ sessionId, code, output: output.slice(-2000) }, 'git baseline failed');
+    } catch (err) {
+      this.log.warn({ sessionId, err }, 'git baseline failed');
     }
   }
 
@@ -887,6 +909,8 @@ export async function copyWorkspace(src: string, dest: string): Promise<void> {
     filter: async (from) => {
       const st = await lstat(from);
       if (st.isSymbolicLink()) return false;
+      // The session's git repo is created at start (baseline): never import one.
+      if (from !== src && path.basename(from) === '.git') return false;
       if (st.isDirectory() && from !== src && IGNORED_DIRS.has(path.basename(from))) return false;
       return st.isDirectory() || st.isFile();
     },

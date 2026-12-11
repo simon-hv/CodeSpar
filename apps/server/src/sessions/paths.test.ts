@@ -118,6 +118,22 @@ describe('workspace path safety', () => {
     );
   });
 
+  it('refuses anything inside .git (baseline repo): read, write, resolve', async () => {
+    await mkdir(path.join(root, '.git', 'info'), { recursive: true });
+    await writeFile(path.join(root, '.git', 'config'), '[core]\n');
+    await mkdir(path.join(root, 'src', '.git'));
+    for (const p of ['.git', '.git/config', '.git/info/exclude', 'src/.git/x', '.GIT/config']) {
+      await expectPathError(readWorkspaceFile(root, p), 403);
+      await expectPathError(writeWorkspaceFile(root, p, 'pwned'), 403);
+      await expectPathError(resolveInWorkspace(root, p), 403);
+    }
+    expect(await readFile(path.join(root, '.git', 'config'), 'utf8')).toBe('[core]\n');
+    await expect(readFile(path.join(root, '.git', 'info', 'exclude'))).rejects.toThrow();
+    // A file merely named like it is fine.
+    await writeWorkspaceFile(root, '.gitignore', 'node_modules/\n');
+    expect((await readWorkspaceFile(root, '.gitignore')).content).toBe('node_modules/\n');
+  });
+
   it('resolveInWorkspace keeps paths inside the real root', async () => {
     const r = await resolveInWorkspace(root, 'src/a.ts');
     expect(r.abs.startsWith(path.join(tmp, 'workspace') + path.sep)).toBe(true);
@@ -129,6 +145,8 @@ describe('listWorkspace', () => {
     await mkdir(path.join(root, 'node_modules', 'x'), { recursive: true });
     await writeFile(path.join(root, 'node_modules', 'x', 'i.js'), '');
     await mkdir(path.join(root, 'src', '__pycache__'));
+    await mkdir(path.join(root, '.git', 'objects'), { recursive: true });
+    await writeFile(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n');
     await symlink(outside, path.join(root, 'escape'));
     await writeFile(path.join(root, 'README.md'), '# hi');
     const { entries, truncated } = await listWorkspace(root);

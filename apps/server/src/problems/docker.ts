@@ -59,11 +59,33 @@ export async function dockerAvailable(): Promise<boolean> {
   }
 }
 
+/**
+ * Installs git (session workspaces are git repos with a baseline commit, SPEC §4). Slim official
+ * images ship without it; the build has network, the session container doesn't. Debian/Ubuntu
+ * (apt, no recommends, lists cleaned) and Alpine (apk) bases; a no-op when git is present.
+ */
+export const GIT_INSTALL_STEP =
+  'RUN command -v git >/dev/null 2>&1 || { ' +
+  'if command -v apt-get >/dev/null 2>&1; then ' +
+  'apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*; ' +
+  'elif command -v apk >/dev/null 2>&1; then apk add --no-cache git; ' +
+  'else echo "mock-coding: cannot install git in this image" >&2; exit 1; fi; }';
+
 /** Dockerfile used to build the problem image. Build context is ALWAYS `workspace/`. */
 export async function problemDockerfile(problem: LoadedProblem): Promise<string> {
   const { runtime } = problem.manifest;
-  if (runtime.dockerfile) return readFile(path.join(problem.dir, runtime.dockerfile), 'utf8');
-  const lines = [`FROM ${runtime.image}`, 'WORKDIR /workspace', 'COPY . /workspace'];
+  if (runtime.dockerfile) {
+    // Appended to the final stage. USER root is only for the install: sessions and validation
+    // always run as the host uid (`--user`), whatever the image's USER.
+    const custom = await readFile(path.join(problem.dir, runtime.dockerfile), 'utf8');
+    return `${custom.trimEnd()}\n\n# Added by mock-coding: git for the workspace baseline.\nUSER root\n${GIT_INSTALL_STEP}\n`;
+  }
+  const lines = [
+    `FROM ${runtime.image}`,
+    GIT_INSTALL_STEP,
+    'WORKDIR /workspace',
+    'COPY . /workspace',
+  ];
   if (runtime.setup) lines.push(`RUN ${runtime.setup}`);
   return `${lines.join('\n')}\n`;
 }
