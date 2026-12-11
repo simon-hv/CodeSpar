@@ -8,7 +8,7 @@ now run their coding rounds. A coach watches the session, gives hints on demand 
 spoiling the answer, and writes a graded debrief when you finish. You can also generate a new
 problem from a job offer, so you practise on the kind of product the company actually builds.
 
-![A CodeSpar session: file tree, editor, terminal and the agent panel](docs/images/session.png)
+![A CodeSpar session: file tree, editor, brief and the agent panel in Ask mode](docs/images/session.png)
 
 ## Why
 
@@ -100,7 +100,7 @@ pnpm dev
 ```
 
 Open <http://localhost:31411>, go to **Settings** (gear at the bottom left) to pick a
-provider, then pick a problem and click **Start**.
+provider, then click **Start session** on a problem.
 
 `pnpm dev` runs the web dev server on `127.0.0.1:31411` and the API server on
 `127.0.0.1:31412`. Check the API with `curl localhost:31411/api/health`.
@@ -155,7 +155,7 @@ own authentication in front (VPN, proxy auth) if the proxy is reachable by anyon
 ## Providers and models
 
 Pick the provider and the model in **Settings**. One provider and one model are used for
-everything: the agent, the coach, the debrief and the generator. **Test** in Settings makes a
+everything: the agent, the coach, the debrief and the generator. **Test connection** in Settings makes a
 tiny real call to check the configuration. The status bar shows the active `provider · model`.
 
 | Provider                      | Authentication                                         | Default model (`default`)          | Model list in Settings                                         |
@@ -235,9 +235,10 @@ Two seed problems ship in `problems/`:
 
 ### Generate a problem from a job offer
 
-In the UI: **New problem** in the left bar, paste the offer URL or text, optionally pick the
-language (TypeScript or Python), difficulty and duration, then **Generate**. Progress streams
-into the page without revealing the bugs; a run takes several minutes. The result is saved to
+In the UI: paste the offer URL or text in the box on the Problems page (or open **New
+problem** in the left bar), check the language (TypeScript or Python), difficulty and duration,
+then **Generate**. The job runs on the server, so you can close the tab; progress streams into
+the page without revealing the bugs, and a run takes several minutes. The result is saved to
 `data/problems/<slug>/` only if it passes validation.
 
 From the command line:
