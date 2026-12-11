@@ -88,3 +88,49 @@ body {
 .markdown hr {
   @apply my-4 border-ide-border;
 }
+
+/* Chat "working" indicator (agent panel, coach). */
+@keyframes working-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+.working-dot {
+  animation: working-dot 1.2s ease-in-out infinite;
+}
+@keyframes working-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+.working-shimmer {
+  background: linear-gradient(
+      90deg,
+      var(--color-ide-muted) 0%,
+      var(--color-ide-muted) 40%,
+      #ffffff 50%,
+      var(--color-ide-muted) 60%,
+      var(--color-ide-muted) 100%
+    )
+    0 0 / 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: working-shimmer 2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .working-dot,
+  .working-shimmer {
+    animation: none;
+  }
+}

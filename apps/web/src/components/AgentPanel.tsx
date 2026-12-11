@@ -3,9 +3,12 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AgentAutoAccept, AgentServerMessage, LlmProviderKind } from '@mock-coding/shared';
 import { useProviderStatus } from '../lib/providers';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { agentActivity } from '../lib/agentActivity';
 import { languageForPath } from '../lib/language';
 import { useAgentSocket } from '../lib/useAgentSocket';
+import { useStickToBottom } from '../lib/useStickToBottom';
+import { JumpToLatest, WorkingIndicator } from './ChatWidgets';
 import { PaneHeader } from './PaneHeader';
 
 type Mode = 'chat' | 'edit';
@@ -57,6 +60,15 @@ const pretty = (value: unknown): string => {
   }
 };
 
+/** Grows with streamed text/tool output: part of the auto-scroll trigger. */
+const lastItemSize = (items: Item[]): number => {
+  const last = items[items.length - 1];
+  if (!last) return 0;
+  if (last.kind === 'tool') return last.output.length + last.state.length;
+  if (last.kind === 'proposal') return (last.decision ? 1 : 0) + (last.revert ? 2 : 0);
+  return last.text.length;
+};
+
 const chip = 'rounded bg-ide-bar px-1.5 py-0.5 font-mono text-[10px] text-ide-text';
 const secondaryButton =
   'rounded border border-ide-border px-2 py-0.5 text-[11px] text-ide-text hover:bg-ide-panel disabled:cursor-not-allowed disabled:opacity-40';
@@ -87,14 +99,18 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
   const provider = status.data ?? (ready && { ...ready, ready: ready.providerReady });
   const notReady = provider ? !provider.ready : false;
   const assistantId = useRef<string | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: 'end' });
-  }, [items]);
+  const activity = agentActivity(items, busy);
+  // Follow new content only while the reader is at the bottom (SPEC §6).
+  const scroll = useStickToBottom(`${items.length}:${lastItemSize(items)}:${activity?.label}`);
+  const { jumpToLatest } = scroll;
 
   const onMessage = useCallback((msg: AgentServerMessage) => {
     switch (msg.type) {
+      case 'conversation_reset':
+        // "New conversation" from this tab or another one: the model forgot it too.
+        assistantId.current = null;
+        setItems([]);
+        break;
       case 'ready':
         setReady({
           provider: msg.provider,
@@ -286,7 +302,8 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
     setBusy(true);
     assistantId.current = null;
     setItems((prev) => [...prev, { kind: 'user', id: newId(), text, mode: ready.mode }]);
-  }, [activeFile, busy, draft, ready, notReady, send]);
+    jumpToLatest(); // sending means "show me the answer": follow it again
+  }, [activeFile, busy, draft, ready, notReady, send, jumpToLatest]);
 
   const decide = useCallback(
     (proposalId: string, decision: 'approved' | 'rejected') => {
@@ -315,7 +332,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
     <aside className="flex h-full flex-col bg-ide-panel" aria-label="Agent panel">
       <PaneHeader>Agent</PaneHeader>
       <div className="flex shrink-0 items-center gap-1.5 border-b border-ide-border px-2 py-1">
-        <span className={chip}>{provider?.provider ?? '…'}</span>
+        <span className={`${chip} shrink-0 whitespace-nowrap`}>{provider?.provider ?? '…'}</span>
         <span className="truncate font-mono text-[10px] text-ide-muted">
           {provider?.model ?? ''}
         </span>
@@ -328,8 +345,22 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
         />
         <button
           type="button"
+          onClick={() => send({ type: 'reset' })}
+          disabled={!live || !connected || !ready || busy}
+          title={
+            busy
+              ? 'Stop the agent before starting a new conversation'
+              : 'Start a new conversation: the agent forgets this one (mode and auto-accept are kept)'
+          }
+          aria-label="New conversation"
+          className={`ml-auto shrink-0 whitespace-nowrap ${secondaryButton}`}
+        >
+          + New
+        </button>
+        <button
+          type="button"
           onClick={onOpenSettings}
-          className="ml-auto text-[11px] text-ide-muted underline hover:text-white"
+          className="text-[11px] text-ide-muted underline hover:text-white"
         >
           Settings
         </button>
@@ -343,90 +374,95 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
         />
       )}
 
-      <div className="flex-1 space-y-2 overflow-auto p-2">
-        {items.length === 0 && (
-          <div className="m-1 rounded border border-ide-border bg-ide-bg p-2 text-[11px] leading-relaxed text-ide-muted">
-            {ready?.maxMode === 'chat' ? (
-              <>
-                This problem only allows <b>Ask</b>: the agent can list/read/search files and
-                answer, but cannot propose edits or run commands.
-              </>
-            ) : ready?.mode === 'chat' ? (
-              <>
-                <b>Ask</b> mode: the agent reads files and answers, it never edits or runs anything.
-                Switch to <b>Agent</b> to let it propose diffs and commands.
-              </>
-            ) : (
-              <>
-                <b>Agent</b> mode: the agent can propose diffs (you accept/reject) and run commands
-                (you approve). Switch to <b>Ask</b> for read-only questions.
-                {(ready?.autoAccept.edits || ready?.autoAccept.commands) && (
+      <div className="relative min-h-0 flex-1">
+        <div {...scroll.containerProps} data-testid="agent-scroll" className="h-full overflow-auto">
+          <div className="space-y-2 p-2">
+            {items.length === 0 && (
+              <div className="m-1 rounded border border-ide-border bg-ide-bg p-2 text-[11px] leading-relaxed text-ide-muted">
+                {ready?.maxMode === 'chat' ? (
+                  <>
+                    This problem only allows <b>Ask</b>: the agent can list/read/search files and
+                    answer, but cannot propose edits or run commands.
+                  </>
+                ) : ready?.mode === 'chat' ? (
+                  <>
+                    <b>Ask</b> mode: the agent reads files and answers, it never edits or runs
+                    anything. Switch to <b>Agent</b> to let it propose diffs and commands.
+                  </>
+                ) : (
+                  <>
+                    <b>Agent</b> mode: the agent can propose diffs (you accept/reject) and run
+                    commands (you approve). Switch to <b>Ask</b> for read-only questions.
+                    {(ready?.autoAccept.edits || ready?.autoAccept.commands) && (
+                      <div className="mt-1 text-amber-400">
+                        Auto-accept is on: {ready.autoAccept.edits ? 'edits are applied' : ''}
+                        {ready.autoAccept.edits && ready.autoAccept.commands ? ' and ' : ''}
+                        {ready.autoAccept.commands ? 'commands run' : ''} without asking (the coach
+                        notes it).
+                      </div>
+                    )}
+                  </>
+                )}
+                {notReady && (
                   <div className="mt-1 text-amber-400">
-                    Auto-accept is on: {ready.autoAccept.edits ? 'edits are applied' : ''}
-                    {ready.autoAccept.edits && ready.autoAccept.commands ? ' and ' : ''}
-                    {ready.autoAccept.commands ? 'commands run' : ''} without asking (the coach
-                    notes it).
+                    {provider?.reason ?? 'The model provider is not ready — open Settings.'}
                   </div>
                 )}
-              </>
-            )}
-            {notReady && (
-              <div className="mt-1 text-amber-400">
-                {provider?.reason ?? 'The model provider is not ready — open Settings.'}
               </div>
             )}
-          </div>
-        )}
 
-        {items.map((item) => {
-          switch (item.kind) {
-            case 'user':
-              return (
-                <div
-                  key={item.id}
-                  className="ml-6 rounded bg-ide-accent px-2 py-1.5 text-xs text-white whitespace-pre-wrap"
-                >
-                  {item.mode && (
-                    <span className="mr-1.5 rounded bg-black/25 px-1 py-px align-middle text-[9px] font-semibold uppercase tracking-wider">
-                      {item.mode === 'edit' ? 'Agent' : 'Ask'}
-                    </span>
-                  )}
-                  {item.text}
-                </div>
-              );
-            case 'assistant':
-              return (
-                <div
-                  key={item.id}
-                  className="markdown rounded bg-ide-bg px-2 py-1.5 text-[13px] leading-relaxed"
-                >
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{item.text}</ReactMarkdown>
-                </div>
-              );
-            case 'tool':
-              return <ToolCard key={item.id} item={item} />;
-            case 'proposal':
-              return (
-                <ProposalCard
-                  key={item.id}
-                  item={item}
-                  onDecide={(proposalId, decision) => decide(proposalId, decision)}
-                  onRevert={live && connected ? revert : undefined}
-                />
-              );
-            case 'error':
-              return (
-                <div
-                  key={item.id}
-                  role="alert"
-                  className="rounded border border-red-800 bg-red-950/40 px-2 py-1.5 text-xs text-red-300 whitespace-pre-wrap"
-                >
-                  {item.text}
-                </div>
-              );
-          }
-        })}
-        <div ref={bottomRef} />
+            {items.map((item) => {
+              switch (item.kind) {
+                case 'user':
+                  return (
+                    <div
+                      key={item.id}
+                      className="ml-6 rounded bg-ide-accent px-2 py-1.5 text-xs text-white whitespace-pre-wrap"
+                    >
+                      {item.mode && (
+                        <span className="mr-1.5 rounded bg-black/25 px-1 py-px align-middle text-[9px] font-semibold uppercase tracking-wider">
+                          {item.mode === 'edit' ? 'Agent' : 'Ask'}
+                        </span>
+                      )}
+                      {item.text}
+                    </div>
+                  );
+                case 'assistant':
+                  return (
+                    <div
+                      key={item.id}
+                      className="markdown rounded bg-ide-bg px-2 py-1.5 text-[13px] leading-relaxed"
+                    >
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{item.text}</ReactMarkdown>
+                    </div>
+                  );
+                case 'tool':
+                  return <ToolCard key={item.id} item={item} />;
+                case 'proposal':
+                  return (
+                    <ProposalCard
+                      key={item.id}
+                      item={item}
+                      onDecide={(proposalId, decision) => decide(proposalId, decision)}
+                      onRevert={live && connected ? revert : undefined}
+                    />
+                  );
+                case 'error':
+                  return (
+                    <div
+                      key={item.id}
+                      role="alert"
+                      className="rounded border border-red-800 bg-red-950/40 px-2 py-1.5 text-xs text-red-300 whitespace-pre-wrap"
+                    >
+                      {item.text}
+                    </div>
+                  );
+              }
+            })}
+            {activity && <WorkingIndicator label={activity.label} animate={activity.animate} />}
+          </div>
+        </div>
+        {scroll.hasNew && <JumpToLatest onClick={scroll.jumpToLatest} />}
       </div>
 
       {lastError && (

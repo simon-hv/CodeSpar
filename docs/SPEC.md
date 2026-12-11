@@ -147,7 +147,7 @@ file opened/saved (with diff), workspace search (query, options, match/file coun
 server-side, searches less than 1.5 s apart coalesced into the last one), terminal command typed (input line) and its exit/output tail,
 Run/Test clicks with result, agent prompt, agent response, agent tool calls, diff
 proposed/accepted/rejected (+ time spent before deciding; auto-accepted ones flagged) and
-reverted, auto-accept toggles, coach hint requested/given, brief
+reverted, auto-accept toggles, agent conversation reset, coach hint requested/given, brief
 opened, session start/end. Schema in `packages/shared`. This log is the coach's only input.
 
 ## 6. Agent panel (the candidate's assistant)
@@ -187,7 +187,11 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
 - Modes — an **Ask / Agent** toggle in the panel header (like Cursor Ask/Agent, Copilot
   Ask/Agent, Claude Code plan mode):
   - **Ask** (`chat`): read tools only; the agent answers and may show snippets, never edits
-    or runs anything. **Agent** (`edit`): read tools + `propose_edit` and `run_command`.
+    or runs anything. It is an everyday assistant, not the coach (no Socratic refusals), but
+    tuned for a timed exercise: it answers exactly what was asked, briefly, and does not
+    volunteer the full solution, extra steps or unrequested code; an explicit request for the
+    code/fix/solution is honoured. **Agent** (`edit`): read tools + `propose_edit` and
+    `run_command`.
   - The problem's `agent.mode` is the **maximum**: `edit` problems start in Agent and the
     candidate may switch freely; `chat` problems are Ask-only (Agent is disabled; a
     `set_mode: edit` is refused server-side).
@@ -225,8 +229,49 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
     {proposalId, path}`. The coach/debrief snapshot counts auto-accepted diffs, auto-run
     commands and reverts **apart** from the "accepted in < 5 s" metric (rubric item 3: an
     auto-accepted edit was never reviewed; reviewing/reverting it afterwards counts for them).
+- Chat UX:
+  - **Scroll**: the chat follows new content only while the reader is at (or within ~40 px
+    of) the bottom. Scrolling up (wheel/touch/keys/scrollbar) detaches at once, even
+    mid-stream; scrolling back to the bottom re-attaches. While detached, new content shows a
+    floating "↓ Jump to latest" button. Same hook (`useStickToBottom`) in the Coach tab.
+  - **Working indicator** (pulsing dots + label at the end of the chat, `role=status`) while a
+    turn runs: "Thinking…" before the first token and between tool calls, "Responding…" while
+    text streams, the running tool ("Reading files…", "Searching the code…", "Running
+    command…", …), and a static "Waiting for your approval" on a pending diff/command. Gone on
+    `turn_end` or `error`. The Coach tab shows the same indicator while a hint is generated.
+  - Sending a prompt (agent or coach) re-attaches the view to the bottom.
+  - **New conversation** ("+ New" in the panel header; disabled while a turn runs — Stop
+    first): client
+    `{type:'reset'}` → the server clears the provider's cross-turn context (the subscription
+    provider's Agent SDK transcript id, `data/sessions/<id>/agent-session.json`; the API-key
+    and OpenRouter providers build their messages per turn and keep none), logs
+    `agent_conversation_reset` and broadcasts a sequenced `{type:'conversation_reset'}` that
+    clears every tab's chat (a resuming socket replays it in order; a reload starts empty
+    anyway). Refused with an `error` while a turn runs. Mode and auto-accept are kept.
 - The agent gets the brief + open file as context but never hidden data. It behaves like a
   normal coding assistant (it is not the coach).
+- **Token usage** (agent and coach):
+  - Claude subscription calls run isolated (`apps/server/src/llm/sdkIsolation.ts`): no host
+    settings (`settingSources: []`), only our MCP server (`strictMcpConfig`), claude.ai
+    connectors off. Otherwise the CLI loads the account's claude.ai connectors and injects their
+    tool definitions into every call after the first tool call (measured ≈ 340k input tokens
+    per call) — and the candidate's agent must not have those tools anyway.
+  - Open file: inlined up to 40 000 chars (then truncated, the model uses `read_file`). With
+    the subscription (which resumes the conversation) an open file already sent unchanged is
+    referenced by path only (per-session digest, in memory).
+  - Tool output caps: `read_file` 60 000 chars by default (`maxBytes` can ask for more),
+    `grep` 40 000 chars / 100 matches by default, `run_command` first 4 000 + last 12 000 chars.
+  - Anthropic API key: prompt caching — `cache_control` on the system prompt (caches the tool
+    schemas too) and on the last block of the latest message of each tool-loop hop. Coach: on
+    the system prompt and on the stable prefix of the hint prompt (brief + interviewer notes,
+    placed first).
+  - Every agent turn and coach hint appends a line to `data/sessions/<id>/usage.jsonl`
+    (server-side, numbers only): kind, provider, model, mode, ok, duration, prompt-part sizes
+    in chars (system, brief, prompt, open file / notes, diff, cache prefix), the provider's
+    usage (`calls`, `inputTokens`, `outputTokens`, `cacheCreationInputTokens`,
+    `cacheReadInputTokens`, `costUsd` when reported — list price, not what a subscription
+    bills) and extras (tool calls + output chars, open file reused, guard attempts). The same
+    line is logged as `llm usage (agent|coach)` in the server log.
 - Connection resilience (`/ws/sessions/:id/agent`): the path goes through NPM (nginx,
   `proxy_read_timeout` 90 s) and the Launchpad router, so idle sockets must carry traffic.
   - Heartbeat: the server sends a WebSocket ping frame on every socket (agent, terminal,
@@ -251,8 +296,12 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   reading it"). **Never** gives code or the exact fix — enforced by the prompt plus an output
   check (reject/regenerate if the reply contains code blocks or patches matching the
   solution).
-- **Silent observer**: every N events or minutes, writes private notes to
-  `coach-notes.jsonl` (used by the debrief, not shown live).
+  The hint prompt puts the stable part first (brief, interviewer notes) then the question,
+  authorized rung, process snapshot, last 40 events and the diff vs pristine (capped at
+  24 000 chars for a hint; the debrief keeps 40 000).
+- **Silent observer**: every 25 new events or 5 minutes (polled every 5 s, never per
+  keystroke), writes private notes to `coach-notes.jsonl` (used by the debrief, not shown
+  live). The notes are computed from the event log, **without any model call** (0 tokens).
 - **Debrief** (End or timer): runs visible + hidden tests in the container, then produces a
   report: bugs found/fixed, feature status, test results, timeline highlights, and scores
   (1–5 + justification) on the default rubric:
@@ -264,6 +313,20 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   5. Code quality of the final diff
   6. Time management
   Plus 3 concrete things to do better next time. Reports kept in a Sessions history page.
+- **Report page (public vs revealed)**: by default the browser gets the public projection
+  (`GET /api/sessions/:id/report`): scores/weights, fix and feature statuses, visible test
+  output, graded exit code, a deterministic timeline — and, per axis, a **spoiler-free
+  justification**. The coach writes two texts per score: `justification` (detailed, may name
+  bugs/files) and `publicJustification` (process only: how the candidate worked, never what or
+  where the bugs are). The server exposes `publicJustification` only if it contains no hidden
+  literal (bug ids, locations and their file/function names + inflections, symptoms, hints,
+  acceptance lines, solution/notes lines, hidden test file names; case-insensitive) and nothing
+  code-like (backticks, file names, paths); otherwise it is withheld whole, never partially
+  redacted. Reports stored before this existed show a fallback line pointing at "Show
+  solution". Everything else coach-written (bug evidence, feature summary, coach timeline,
+  improvements, detailed justifications) plus ids/locations, acceptance, hidden-test output,
+  solution and notes appears only after **Show solution** (`?reveal=1`), in one panel rendered
+  below the toggle: nothing above the toggle changes on reveal/hide, so the page doesn't jump.
 
 ## 8. Problem generator
 

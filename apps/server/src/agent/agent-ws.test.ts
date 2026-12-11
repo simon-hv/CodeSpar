@@ -61,13 +61,29 @@ function proposeBehavior(newContent: string) {
   };
 }
 
+/** Toggled by the history test: the fake then behaves like the resuming SDK provider. */
+let keepsHistory = false;
+
 function scriptedProvider(): AgentProvider {
   return {
     id: 'anthropic-api',
+    get keepsHistory() {
+      return keepsHistory;
+    },
     async streamTurn(input: AgentTurnInput): Promise<AgentTurnResult> {
       captured.push(input);
       await behavior(input);
-      return { text: 'turn finished', stopReason: 'end_turn' };
+      return {
+        text: 'turn finished',
+        stopReason: 'end_turn',
+        usage: {
+          calls: 1,
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheCreationInputTokens: 100,
+          cacheReadInputTokens: 900,
+        },
+      };
     },
   };
 }
@@ -224,6 +240,94 @@ describe('agent panel over WebSocket', () => {
         'changed by agent',
       );
     } finally {
+      conn.close();
+    }
+  });
+
+  it('does not resend an unchanged open file to a resuming provider, and logs usage per turn', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    behavior = async (input) => {
+      input.host.emit({ type: 'text', delta: 'ok' });
+    };
+    captured = [];
+    keepsHistory = true;
+    const file = { path: 'src/main.py', content: 'print("hello from run")\n' };
+    const turn = async (text: string, openFile = file) => {
+      const ends = conn.messages.filter((m) => m.type === 'turn_end').length;
+      conn.send({ type: 'prompt', text, openFile });
+      const end = Date.now() + 8000;
+      while (conn.messages.filter((m) => m.type === 'turn_end').length === ends) {
+        if (Date.now() > end) throw new Error('timed out waiting for turn_end');
+        await sleep(20);
+      }
+    };
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      await turn('first question');
+      await turn('second question');
+      await turn('third question', { ...file, content: 'print("edited")\n' });
+
+      expect(captured).toHaveLength(3);
+      expect(captured[0]!.prompt).toContain('print("hello from run")');
+      // Same file, same content: only its path is referenced.
+      expect(captured[1]!.prompt).not.toContain('print("hello from run")');
+      expect(captured[1]!.prompt).toContain('src/main.py');
+      expect(captured[1]!.prompt).toContain('unchanged');
+      // Edited since: sent again in full.
+      expect(captured[2]!.prompt).toContain('print("edited")');
+
+      const usage = (await readFile(path.join(dir, 'usage.jsonl'), 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(usage).toHaveLength(3);
+      expect(usage[0]).toMatchObject({
+        kind: 'agent',
+        provider: 'anthropic-api',
+        mode: 'edit',
+        ok: true,
+        usage: { calls: 1, inputTokens: 10, cacheReadInputTokens: 900 },
+        extra: { openFileUnchanged: false },
+      });
+      expect(usage[1]).toMatchObject({ extra: { openFileUnchanged: true } });
+      // Numbers only: no prompt text, no hidden data.
+      const raw = await readFile(path.join(dir, 'usage.jsonl'), 'utf8');
+      expect(raw).not.toContain('first question');
+      expect(raw).not.toContain(CANARY);
+    } finally {
+      keepsHistory = false;
+      conn.close();
+    }
+  });
+
+  it('sends the open file in full again after a new conversation', async () => {
+    const { id } = await createSession('fixture-py');
+    const conn = await connect(id);
+    behavior = async (input) => {
+      input.host.emit({ type: 'text', delta: 'ok' });
+    };
+    captured = [];
+    keepsHistory = true;
+    const openFile = { path: 'src/main.py', content: 'print("hello from run")\n' };
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      conn.send({ type: 'prompt', text: 'before reset', openFile });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+      conn.send({ type: 'reset' });
+      await waitFor(conn.messages, (m) => m.type === 'conversation_reset');
+      conn.send({ type: 'prompt', text: 'after reset', openFile });
+      const end = Date.now() + 8000;
+      while (conn.messages.filter((m) => m.type === 'turn_end').length < 2) {
+        if (Date.now() > end) throw new Error('timed out waiting for turn_end');
+        await sleep(20);
+      }
+
+      expect(captured).toHaveLength(2);
+      expect(captured[1]!.prompt).toContain('print("hello from run")');
+      expect(captured[1]!.prompt).not.toContain('unchanged');
+    } finally {
+      keepsHistory = false;
       conn.close();
     }
   });
@@ -488,6 +592,91 @@ describe('agent panel over WebSocket', () => {
       expect(captured[0]!.host.mode).toBe('chat');
       const events = await readEvents(dir);
       expect(events.some((e) => e.type === 'agent_mode_changed')).toBe(false);
+    } finally {
+      conn.close();
+    }
+  });
+});
+
+describe('new conversation (reset)', () => {
+  const transcript = (dir: string) => path.join(dir, 'agent-session.json');
+  const seqOf = (m: ClientMessage) => ('seq' in m ? (m.seq ?? 0) : 0);
+  const exists = (file: string) =>
+    readFile(file, 'utf8').then(
+      () => true,
+      () => false,
+    );
+
+  it('clears the provider transcript, logs it, clears every tab and keeps mode/auto-accept', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const conn = await connect(id);
+    const other = await connect(id);
+    behavior = async (input) => {
+      input.host.emit({ type: 'text', delta: 'answer' });
+    };
+    try {
+      const ready = await waitFor(conn.messages, (m) => m.type === 'ready');
+      if (ready.type !== 'ready') throw new Error('expected ready');
+      conn.send({ type: 'set_mode', mode: 'chat' });
+      conn.send({ type: 'set_auto_accept', edits: true });
+      await waitFor(conn.messages, (m) => m.type === 'auto_accept');
+      conn.send({ type: 'prompt', text: 'First question' });
+      const firstEnd = await waitFor(conn.messages, (m) => m.type === 'turn_end');
+      // What the subscription provider stores to resume its Agent SDK session.
+      await writeFile(transcript(dir), JSON.stringify({ sessionId: 'sdk-session-1' }));
+
+      conn.send({ type: 'reset' });
+      const reset = await waitFor(other.messages, (m) => m.type === 'conversation_reset');
+      await waitFor(conn.messages, (m) => m.type === 'conversation_reset');
+      expect(seqOf(reset)).toBeGreaterThan(seqOf(firstEnd));
+      expect(await exists(transcript(dir))).toBe(false);
+
+      const events = await readEvents(dir);
+      expect(events.filter((e) => e.type === 'agent_conversation_reset')).toHaveLength(1);
+
+      // A reload after the reset: empty chat (nothing replayed), same mode and auto-accept.
+      const reload = await connect(id);
+      const again = await waitFor(reload.messages, (m) => m.type === 'ready');
+      await sleep(100);
+      expect(reload.messages.filter((m) => m.type !== 'ready')).toEqual([]);
+      expect(again.type === 'ready' && again.mode).toBe('chat');
+      expect(again.type === 'ready' && again.autoAccept).toEqual({ edits: true, commands: false });
+      reload.close();
+
+      // A socket resuming from before the reset gets it replayed, then the later turn.
+      conn.send({ type: 'prompt', text: 'Second question' });
+      await waitFor(conn.messages, (m) => m.type === 'turn_end' && seqOf(m) !== seqOf(firstEnd));
+      const resumed = await connect(id, `?stream=${ready.stream}&since=${seqOf(firstEnd)}`);
+      await waitFor(resumed.messages, (m) => m.type === 'turn_end');
+      const types = resumed.messages.map((m) => m.type);
+      expect(types.indexOf('conversation_reset')).toBeGreaterThan(-1);
+      expect(types.indexOf('conversation_reset')).toBeLessThan(types.indexOf('text'));
+      resumed.close();
+    } finally {
+      conn.close();
+      other.close();
+    }
+  });
+
+  it('refuses a reset while a turn is running', async () => {
+    const { id, dir } = await createSession('fixture-py');
+    const gated = gatedBehavior();
+    behavior = gated.run;
+    await writeFile(transcript(dir), JSON.stringify({ sessionId: 'sdk-session-1' }));
+    const conn = await connect(id);
+    try {
+      await waitFor(conn.messages, (m) => m.type === 'ready');
+      conn.send({ type: 'prompt', text: 'Explain the code' });
+      await waitFor(conn.messages, (m) => m.type === 'text');
+      conn.send({ type: 'reset' });
+      const error = await waitFor(conn.messages, (m) => m.type === 'error');
+      expect(error.type === 'error' && error.message).toMatch(/stop it/);
+      expect(conn.messages.some((m) => m.type === 'conversation_reset')).toBe(false);
+      expect(await exists(transcript(dir))).toBe(true);
+      gated.release();
+      await waitFor(conn.messages, (m) => m.type === 'turn_end');
+      const events = await readEvents(dir);
+      expect(events.some((e) => e.type === 'agent_conversation_reset')).toBe(false);
     } finally {
       conn.close();
     }

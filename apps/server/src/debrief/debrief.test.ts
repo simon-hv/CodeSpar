@@ -34,12 +34,42 @@ const DEBRIEF_JSON = {
   feature: { status: 'implemented', summary: 'Added the summary command.' },
   timeline: ['First edit came before any test run.', 'Visible tests went green after the fix.'],
   scores: [
-    { axis: 'understanding', score: 4, justification: 'Read the brief and explored the code.' },
-    { axis: 'debugging', score: 3, justification: 'Fixed one bug without reproducing it.' },
-    { axis: 'agent_usage', score: 5, justification: 'Precise prompts and reviewed every diff.' },
-    { axis: 'verification', score: 4, justification: 'Ran the tests and checked edge cases.' },
-    { axis: 'code_quality', score: 4, justification: 'Small, focused diff.' },
-    { axis: 'time_management', score: 3, justification: 'Finished with time to spare.' },
+    {
+      axis: 'understanding',
+      score: 4,
+      justification: 'Read the brief and explored src/calc.py before editing.',
+      publicJustification: 'Read the brief and explored the code before the first edit.',
+    },
+    {
+      axis: 'debugging',
+      score: 3,
+      justification: 'Fixed the addition bug without reproducing it.',
+      publicJustification: 'Fixed one of the bugs without reproducing the failure first.',
+    },
+    {
+      axis: 'agent_usage',
+      score: 5,
+      justification: 'Precise prompts and reviewed every diff.',
+      publicJustification: 'Precise prompts and every agent diff was reviewed.',
+    },
+    {
+      axis: 'verification',
+      score: 4,
+      justification: 'Ran the tests and checked edge cases.',
+      publicJustification: 'Ran the tests and checked edge cases.',
+    },
+    {
+      axis: 'code_quality',
+      score: 4,
+      justification: 'Small, focused diff.',
+      publicJustification: 'Small, focused diff.',
+    },
+    {
+      axis: 'time_management',
+      score: 3,
+      justification: 'Finished with time to spare.',
+      publicJustification: 'Finished with time to spare.',
+    },
   ],
   improvements: ['Reproduce before editing', 'Check edge cases yourself', 'Keep the diff focused'],
 };
@@ -62,16 +92,44 @@ const PARAPHRASE_DEBRIEF = {
     'The double function now passes the visible test.',
     'The candidate reproduced the failure before editing.',
   ],
+  // Each "public" justification below tries a different way to leak; only the clean one and the
+  // missing one (older-report shape) must come out as "clean" / absent.
   scores: [
-    { axis: 'understanding', score: 4, justification: 'The doubling bug was understood quickly.' },
-    { axis: 'debugging', score: 4, justification: 'The candidate isolated the doubling case.' },
-    { axis: 'agent_usage', score: 3, justification: 'The agent made a small, reviewable change.' },
+    {
+      axis: 'understanding',
+      score: 4,
+      justification: 'The doubling bug was understood quickly.',
+      // Function-name inflection, different case.
+      publicJustification: 'Doubling was understood quickly.',
+    },
+    {
+      axis: 'debugging',
+      score: 4,
+      justification: 'The candidate isolated the doubling case.',
+      // File name from the hidden location.
+      publicJustification: 'Went straight to INDEX.JS and isolated the case.',
+    },
+    {
+      axis: 'agent_usage',
+      score: 3,
+      justification: 'The agent made a small, reviewable change.',
+      // A full symptom line, re-cased.
+      publicJustification:
+        'Noticed that The doubling function returns the wrong value when the input is negative.',
+    },
     {
       axis: 'verification',
       score: 4,
       justification: 'The candidate ran the visible tests after the fix.',
+      // Code-like content.
+      publicJustification: 'Checked `n * 2` against the tests.',
     },
-    { axis: 'code_quality', score: 4, justification: 'The diff is small and focused.' },
+    {
+      axis: 'code_quality',
+      score: 4,
+      justification: 'The diff is small and focused.',
+      publicJustification: 'The final diff is small, readable and focused.',
+    },
     {
       axis: 'time_management',
       score: 3,
@@ -448,8 +506,17 @@ describe('debrief (SPEC §7)', () => {
     expect(publicReport.scores).toHaveLength(6);
     expect(publicReport.overallScore).toBe(expected);
     expect(publicReport.tests.graded?.outputAvailable).toBe(true);
-    // Public projection: structured facts only — no coach prose, no bug evidence.
-    expect(publicReport.scores?.every((score) => score.justification === undefined)).toBe(true);
+    // Public projection: the screened spoiler-free justifications, never the detailed ones.
+    expect(publicReport.scores?.map((score) => score.justification)).toEqual(
+      DEBRIEF_JSON.scores.map((score) => score.publicJustification),
+    );
+    expect(publicRes.body).not.toContain('explored src/calc.py');
+    expect(publicRes.body).not.toContain('the addition bug');
+    // Stored server-side alongside the detailed one.
+    expect(report.scores[0]?.publicJustification).toBe(
+      'Read the brief and explored the code before the first edit.',
+    );
+    // No other coach prose, no bug evidence.
     expect(publicReport.feature.summary).toBeUndefined();
     expect(publicReport.improvements).toBeUndefined();
     expect(publicReport.timeline).toEqual([
@@ -503,7 +570,21 @@ describe('debrief (SPEC §7)', () => {
     // Free-text evidence is withheld, and so is every other coach-authored field: a paraphrase
     // of a hidden location/symptom must not reach the browser.
     expect(publicReport.bugs[0]?.evidence).toBeUndefined();
-    expect(publicReport.scores?.every((score) => score.justification === undefined)).toBe(true);
+    // Spoiler-free justifications that still contain hidden data (function-name inflection,
+    // file name, symptom, code) are withheld whole; the clean one passes; a missing one (the
+    // shape of reports written before the field existed) stays absent.
+    const byAxis = Object.fromEntries(
+      (publicReport.scores ?? []).map((score) => [score.axis, score.justification]),
+    );
+    expect(byAxis).toEqual({
+      understanding: undefined,
+      debugging: undefined,
+      agent_usage: undefined,
+      verification: undefined,
+      code_quality: 'The final diff is small, readable and focused.',
+      time_management: undefined,
+    });
+    expect(publicRes.body).not.toContain('[redacted]');
     expect(publicReport.feature.summary).toBeUndefined();
     expect(publicReport.improvements).toBeUndefined();
     expect(publicReport.timeline).toEqual([
@@ -522,6 +603,10 @@ describe('debrief (SPEC §7)', () => {
       'negative inputs',
       'start by checking the sign',
       'the summary command prints the total',
+      'Doubling',
+      'INDEX.JS',
+      'input is negative',
+      'n * 2',
     ]) {
       expect(wire).not.toContain(secret);
     }

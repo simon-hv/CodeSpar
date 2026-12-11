@@ -1,11 +1,6 @@
-import type {
-  BugFinding,
-  DebriefReport,
-  PublicBugFinding,
-  PublicDebriefReport,
-} from '@mock-coding/shared';
+import type { DebriefReport, PublicBugFinding, PublicDebriefReport } from '@mock-coding/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { TopBar } from '../components/TopBar';
 import { api } from '../lib/api';
 import { navigate } from '../lib/router';
@@ -80,14 +75,13 @@ export function ReportPage({ sessionId }: { sessionId: string }) {
   if (!reportQuery.data) return <div className="p-8 text-sm text-ide-muted">Loading debrief…</div>;
 
   const publicReport: PublicDebriefReport = reportQuery.data;
-  const full: DebriefReport | undefined = reveal ? fullQuery.data : undefined;
   /**
-   * Once the candidate reveals the report, every coach-authored field (score justifications,
-   * bug evidence, feature summary, timeline, improvements) comes from the full report — the
-   * public projection is redacted, so rendering it after "Show solution" would disagree with
-   * `GET /api/sessions/:id/report?reveal=1`.
+   * The full report (detailed justifications, bug ids/locations/evidence, feature summary +
+   * acceptance, coach timeline, improvements, graded output, solution, notes) is rendered only in
+   * the dedicated panel BELOW the toggle. Nothing above the toggle changes on reveal/hide, so the
+   * page never shifts under the candidate (the old in-place swap pushed the toggle down).
    */
-  const coach = full && full.status === 'complete' ? full : undefined;
+  const full: DebriefReport | undefined = reveal ? fullQuery.data : undefined;
 
   return (
     <div className="flex h-full flex-col">
@@ -122,20 +116,20 @@ export function ReportPage({ sessionId }: { sessionId: string }) {
           ) : (
             <>
               <Summary data={publicReport} />
-              <Scores data={coach?.scores ?? publicReport.scores} />
-              <Bugs bugs={publicReport.bugs} fullBugs={coach?.bugs} />
+              <Scores data={publicReport.scores} />
+              <Bugs bugs={publicReport.bugs} />
               <Feature
                 status={publicReport.feature.status}
-                summary={coach?.feature.summary ?? publicReport.feature.summary}
+                summary={publicReport.feature.summary}
               />
-              <Tests data={publicReport.tests} gradedOutput={coach?.tests.graded?.outputTail} />
-              <Timeline data={coach?.timeline ?? publicReport.timeline} />
-              <Improvements data={coach?.improvements ?? publicReport.improvements} />
+              <Tests data={publicReport.tests} />
+              <Timeline data={publicReport.timeline} />
+              <Improvements data={publicReport.improvements} />
               <RevealToggle
                 reveal={reveal}
                 onToggle={() => setReveal((value) => !value)}
-                loading={Boolean(reveal && !fullQuery.data)}
-                failed={Boolean(reveal && fullQuery.error)}
+                loading={Boolean(reveal && !fullQuery.data && !fullQuery.error)}
+                error={reveal ? fullQuery.error : null}
               />
               {full && <RevealContent report={full} />}
             </>
@@ -169,10 +163,18 @@ function Summary({ data }: { data: PublicDebriefReport }) {
   );
 }
 
-type AxisScores = NonNullable<PublicDebriefReport['scores']> | NonNullable<DebriefReport['scores']>;
+/** Shown on a card whose spoiler-free justification was withheld by the server's screen. */
+const NO_PUBLIC_JUSTIFICATION =
+  'No spoiler-free justification for this score. The detailed one may mention the hidden bugs, so it is under “Show solution”.';
+/** Shown once when no score has one (reports written before spoiler-free justifications). */
+const NO_PUBLIC_JUSTIFICATIONS =
+  'This report predates spoiler-free justifications. The coach’s detailed justifications may mention the hidden bugs, so they are under “Show solution”.';
 
-function Scores({ data }: { data: AxisScores | undefined }) {
+function Scores({ data }: { data: PublicDebriefReport['scores'] }) {
   if (!data?.length) return null;
+  // Reports written before spoiler-free justifications existed have none at all: one note for
+  // the section instead of the same line on every card.
+  const noneShared = data.every((score) => !score.justification);
   return (
     <section
       aria-labelledby="scores-heading"
@@ -181,6 +183,7 @@ function Scores({ data }: { data: AxisScores | undefined }) {
       <h2 id="scores-heading" className="mb-3 text-sm font-semibold text-white">
         Rubric scores
       </h2>
+      {noneShared && <p className="mb-3 text-xs text-ide-muted">{NO_PUBLIC_JUSTIFICATIONS}</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {data.map((score) => (
           <div key={score.axis} className="rounded border border-ide-border bg-ide-bar p-3">
@@ -197,13 +200,13 @@ function Scores({ data }: { data: AxisScores | undefined }) {
                 style={{ width: `${(score.score / 5) * 100}%` }}
               />
             </div>
-            <p className="mt-2 text-xs text-ide-text">
-              {score.justification ?? (
-                <span className="text-ide-muted">
-                  Justification is available after revealing the report.
-                </span>
-              )}
-            </p>
+            {!noneShared && (
+              <p className="mt-2 text-xs text-ide-text">
+                {score.justification ?? (
+                  <span className="text-ide-muted">{NO_PUBLIC_JUSTIFICATION}</span>
+                )}
+              </p>
+            )}
           </div>
         ))}
       </div>
@@ -211,7 +214,7 @@ function Scores({ data }: { data: AxisScores | undefined }) {
   );
 }
 
-function Bugs({ bugs, fullBugs }: { bugs: PublicBugFinding[]; fullBugs?: BugFinding[] }) {
+function Bugs({ bugs }: { bugs: PublicBugFinding[] }) {
   return (
     <section
       aria-labelledby="bugs-heading"
@@ -224,17 +227,15 @@ function Bugs({ bugs, fullBugs }: { bugs: PublicBugFinding[]; fullBugs?: BugFind
         {bugs.map((bug, index) => (
           <li key={index} className="rounded border border-ide-border bg-ide-bar p-3">
             <div className="flex items-center gap-2">
+              <span className="text-sm text-white">Bug {index + 1}</span>
               <span className={pill(bug.status)}>{bug.status.replace('_', ' ')}</span>
-              {fullBugs?.[index] && (
-                <span className="font-mono text-xs text-ide-muted">
-                  {fullBugs[index].id} · {fullBugs[index].location}
-                </span>
-              )}
             </div>
             <p className="mt-2 text-sm text-ide-text">
-              {fullBugs?.[index]?.evidence ??
-                bug.evidence ??
-                'Details are available after revealing the solution.'}
+              {bug.evidence ?? (
+                <span className="text-ide-muted">
+                  Which bug it is and the coach’s evidence are under “Show solution”.
+                </span>
+              )}
             </p>
           </li>
         ))}
@@ -262,19 +263,18 @@ function Feature({
         <span className={pill(status)}>{status.replace('_', ' ')}</span>
       </div>
       <p className="mt-2 text-sm text-ide-text">
-        {summary ?? 'The coach’s summary is available after revealing the report.'}
+        {summary ?? (
+          <span className="text-ide-muted">
+            The coach’s summary refers to the hidden acceptance criteria, so it is under “Show
+            solution”.
+          </span>
+        )}
       </p>
     </section>
   );
 }
 
-function Tests({
-  data,
-  gradedOutput,
-}: {
-  data: PublicDebriefReport['tests'];
-  gradedOutput?: string;
-}) {
+function Tests({ data }: { data: PublicDebriefReport['tests'] }) {
   return (
     <section
       aria-labelledby="tests-heading"
@@ -285,7 +285,7 @@ function Tests({
       </h2>
       <div className="grid gap-3 sm:grid-cols-2">
         <TestCard title="Visible" test={data.visible} />
-        <TestCard title="Graded (hidden tests)" test={data.graded} gradedOutput={gradedOutput} />
+        <TestCard title="Graded (hidden tests)" test={data.graded} />
       </div>
       <p className="mt-3 text-xs text-ide-muted">
         Hidden tests were copied into the container only for the graded run:{' '}
@@ -299,12 +299,10 @@ function Tests({
 function TestCard({
   title,
   test,
-  gradedOutput,
 }: {
   title: string;
   test:
     PublicDebriefReport['tests']['visible'] | NonNullable<PublicDebriefReport['tests']['graded']>;
-  gradedOutput?: string;
 }) {
   if (!test)
     return (
@@ -312,7 +310,6 @@ function TestCard({
         {title}: not run
       </div>
     );
-  const isGraded = title.includes('Graded');
   const output = 'outputTail' in test ? test.outputTail : undefined;
   return (
     <div className="rounded border border-ide-border bg-ide-bar p-3">
@@ -323,12 +320,13 @@ function TestCard({
           exit {test.exitCode ?? '–'} · {Math.round(test.durationMs)} ms
         </span>
       </div>
-      <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs text-ide-text">
-        {gradedOutput ?? output ?? '(no output)'}
-      </pre>
-      {isGraded && !gradedOutput && (
+      {output !== undefined ? (
+        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs text-ide-text">
+          {output || '(no output)'}
+        </pre>
+      ) : (
         <p className="mt-2 text-xs text-amber-300">
-          Hidden test output is hidden — use “Show solution” to view it.
+          The output includes the hidden tests, so it is under “Show solution”.
         </p>
       )}
     </div>
@@ -360,7 +358,8 @@ function Improvements({ data }: { data: string[] | undefined }) {
   if (!data?.length)
     return (
       <p className="text-xs text-ide-muted">
-        The three improvements are part of the full report and appear after revealing the solution.
+        The coach’s three improvements for next time can mention the hidden bugs, so they are under
+        “Show solution”.
       </p>
     );
   return (
@@ -384,63 +383,135 @@ function RevealToggle({
   reveal,
   onToggle,
   loading,
-  failed,
+  error,
 }: {
   reveal: boolean;
   onToggle: () => void;
   loading: boolean;
-  failed: boolean;
+  error: unknown;
 }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const toggle = () => {
+    const hiding = reveal;
+    onToggle();
+    // Hiding removes the panel below the button; if the user had scrolled into it, keep the
+    // button in view instead of leaving them past the end of the page.
+    if (hiding) requestAnimationFrame(() => ref.current?.scrollIntoView?.({ block: 'nearest' }));
+  };
   return (
     <div>
       <button
+        ref={ref}
         type="button"
         aria-expanded={reveal}
-        onClick={onToggle}
+        aria-controls="report-reveal"
+        onClick={toggle}
         className="rounded border border-ide-border bg-ide-panel px-3 py-2 text-sm text-white hover:brightness-125"
       >
         {reveal ? 'Hide solution' : 'Show solution'}
       </button>
+      {!reveal && (
+        <span className="ml-3 text-xs text-ide-muted">
+          Opens below: bug details, detailed justifications, hidden test output, solution and notes.
+        </span>
+      )}
       {loading && <p className="mt-2 text-xs text-ide-muted">Loading the full report…</p>}
-      {failed && (
+      {Boolean(error) && (
         <p role="alert" className="mt-2 text-sm text-red-400">
-          Could not load the full report: {errorText(failed)}
+          Could not load the full report: {errorText(error)}
         </p>
       )}
     </div>
   );
 }
 
+const revealCard = 'rounded border border-ide-border bg-ide-bar p-3';
+const revealLabel = 'mb-2 text-xs uppercase tracking-wide text-ide-muted';
+
+/**
+ * The full report, rendered in one dedicated panel below the toggle (so revealing never moves
+ * what is above it). Shows everything the public projection withholds.
+ */
 function RevealContent({ report }: { report: DebriefReport }) {
+  const gradedOutput = report.tests.graded?.outputTail;
   return (
     <section
+      id="report-reveal"
       aria-labelledby="reveal-heading"
       className="space-y-5 rounded-md border border-amber-800 bg-amber-950/30 p-5"
     >
       <h2 id="reveal-heading" className="text-sm font-semibold text-amber-200">
-        Solution and notes (revealed)
+        Solution and coach details (revealed)
       </h2>
+      {report.scores?.length ? (
+        <div className={revealCard}>
+          <p className={revealLabel}>Detailed justifications</p>
+          <ul className="space-y-2 text-xs text-ide-text">
+            {report.scores.map((score) => (
+              <li key={score.axis}>
+                <span className="text-white">
+                  {AXIS_LABELS[score.axis] ?? score.axis} ({score.score}/5)
+                </span>{' '}
+                — {score.justification}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded border border-ide-border bg-ide-bar p-3">
-          <p className="mb-2 text-xs uppercase tracking-wide text-ide-muted">Bug findings</p>
+        <div className={revealCard}>
+          <p className={revealLabel}>Bug findings</p>
           <ul className="space-y-2 text-xs text-ide-text">
             {report.bugs.map((bug, index) => (
               <li key={index}>
+                <span className="text-white">Bug {index + 1}</span>{' '}
                 <span className="font-mono text-white">{bug.id}</span> — {bug.location}:{' '}
                 {bug.evidence}
               </li>
             ))}
           </ul>
         </div>
-        <div className="rounded border border-ide-border bg-ide-bar p-3">
-          <p className="mb-2 text-xs uppercase tracking-wide text-ide-muted">Acceptance criteria</p>
-          <ul className="list-decimal space-y-1 pl-4 text-xs text-ide-text">
-            {report.feature.acceptance?.map((item, index) => (
+        <div className={revealCard}>
+          <p className={revealLabel}>Feature</p>
+          <p className="text-xs text-ide-text">{report.feature.summary}</p>
+          {report.feature.acceptance?.length ? (
+            <>
+              <p className={`${revealLabel} mt-3`}>Acceptance criteria</p>
+              <ul className="list-decimal space-y-1 pl-4 text-xs text-ide-text">
+                {report.feature.acceptance.map((item, index) => (
+                  <li key={index}>{item}</li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </div>
+        <div className={revealCard}>
+          <p className={revealLabel}>Coach timeline</p>
+          <ol className="list-decimal space-y-1 pl-4 text-xs text-ide-text">
+            {report.timeline.map((entry, index) => (
+              <li key={index}>{entry}</li>
+            ))}
+          </ol>
+        </div>
+        <div className={revealCard}>
+          <p className={revealLabel}>Improvements for next time</p>
+          <ol className="list-decimal space-y-1 pl-4 text-xs text-ide-text">
+            {(report.improvements ?? []).map((item, index) => (
               <li key={index}>{item}</li>
             ))}
-          </ul>
+          </ol>
         </div>
       </div>
+      {gradedOutput !== undefined && (
+        <div>
+          <p className="mb-1 text-xs uppercase tracking-wide text-ide-muted">
+            Graded run output (with hidden tests)
+          </p>
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded border border-ide-border bg-ide-panel p-3 text-xs text-ide-text">
+            {gradedOutput || '(no output)'}
+          </pre>
+        </div>
+      )}
       <div>
         <p className="mb-1 text-xs uppercase tracking-wide text-ide-muted">
           Reference solution (patch)

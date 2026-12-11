@@ -17,8 +17,11 @@ import { DebriefAxisId } from './axes.js';
  * - `PublicDebriefReport` is what the candidate's browser gets by default: structured facts only
  *   (axis scores/weights, fix statuses, feature status, visible test results, the graded exit
  *   code without its output, a deterministic timeline). No hidden ids/locations/acceptance/
- *   solution/notes and no hidden-test output — and no coach prose either, because free text can
- *   paraphrase hidden data; all of it appears only in the full report behind "Show solution".
+ *   solution/notes and no hidden-test output. Coach prose is withheld because free text can
+ *   paraphrase hidden data — with one exception: each axis score carries a `publicJustification`
+ *   the coach writes specifically to be spoiler-free (process only), which the server screens
+ *   against the hidden data and withholds entirely on any match. Everything else appears only in
+ *   the full report behind "Show solution".
  */
 
 /** Default weights (sum 1); the manifest `rubric` overrides them per axis. */
@@ -104,7 +107,13 @@ export const DebriefAxisScore = z.object({
   axis: DebriefAxisId,
   weight: z.number().positive(),
   score: z.number().int().min(1).max(5),
+  /** Detailed justification: may name hidden bugs/locations, so it is shown only on reveal. */
   justification: z.string().min(1),
+  /**
+   * Spoiler-free justification (how the candidate worked, never what/where the bugs are).
+   * Absent in reports written before it existed; the public projection screens it.
+   */
+  publicJustification: z.string().min(1).optional(),
 });
 export type DebriefAxisScore = z.infer<typeof DebriefAxisScore>;
 
@@ -128,6 +137,8 @@ export const DebriefModelOutput = z
         axis: DebriefAxisId,
         score: z.number().int().min(1).max(5),
         justification: z.string().min(1),
+        // Optional so a reply that forgets it still yields a debrief (the UI explains the gap).
+        publicJustification: z.string().min(1).optional(),
       }),
     ),
     improvements: z.array(z.string().min(1)).min(3).max(3),
@@ -225,9 +236,10 @@ export const PublicAxisScore = z.object({
   weight: z.number().positive(),
   score: z.number().int().min(1).max(5),
   /**
-   * The coach's justification is withheld from the public projection: free text can paraphrase
-   * hidden symptom/location data, and no text filter can guarantee otherwise. The full report
-   * (behind "Show solution") carries it.
+   * The coach's spoiler-free justification (`DebriefAxisScore.publicJustification`), present only
+   * when it passed the server's hidden-data screen. The detailed justification is never here: it
+   * can name hidden bugs, so only the full report (behind "Show solution") carries it. Absent for
+   * reports written before spoiler-free justifications existed or when the screen rejected it.
    */
   justification: z.string().min(1).optional(),
 });

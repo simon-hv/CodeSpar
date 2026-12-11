@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk';
 import { AGENT_MCP_SERVER } from '@mock-coding/shared';
@@ -10,6 +10,8 @@ import {
   type ToolName,
 } from './tools.js';
 import type { AgentProvider, AgentTurnInput, AgentTurnResult } from './provider.js';
+import { isolatedSdkOptions, subscriptionEnv } from '../llm/sdkIsolation.js';
+import { fromAnthropicUsage, type LlmUsage } from '../llm/usage.js';
 import { z } from 'zod';
 
 const SESSION_FILE = 'agent-session.json';
@@ -38,6 +40,7 @@ export function createSubscriptionProvider(opts: {
 }): AgentProvider {
   return {
     id: 'claude-subscription',
+    keepsHistory: true,
     async streamTurn(input: AgentTurnInput): Promise<AgentTurnResult> {
       const stored = await readAgentSession(opts.sessionDir);
       const host = input.host;
@@ -64,18 +67,16 @@ export function createSubscriptionProvider(opts: {
         systemPrompt: { type: 'custom', prompt: input.system },
         mcpServers: { [AGENT_MCP_SERVER]: mcpServer },
         tools: [],
+        // No host settings/plugins/claude.ai connectors: they cost ≈ 340k tokens per call and
+        // are tools the candidate's agent must not have (llm/sdkIsolation.ts).
+        ...isolatedSdkOptions(),
         permissionMode: 'bypassPermissions',
         allowedTools: toolsForMode(host.mode).map((name) => `mcp__${AGENT_MCP_SERVER}__${name}`),
         includePartialMessages: true,
         maxTurns: 32,
         abortController: controller,
         // Never let an ambient API key override the subscription login.
-        env: (() => {
-          const env = { ...process.env };
-          delete env.ANTHROPIC_API_KEY;
-          delete env.API_BASE_URL;
-          return env;
-        })(),
+        env: subscriptionEnv(),
         ...(opts.model ? { model: opts.model } : {}),
         ...(stored ? { resume: stored } : {}),
       };
@@ -85,6 +86,7 @@ export function createSubscriptionProvider(opts: {
       let sawStreamText = false;
       let stopReason = 'end_turn';
       let resultSessionId = stored;
+      let usage: LlmUsage | undefined;
 
       try {
         for await (const msg of query({ prompt: input.prompt, options })) {
@@ -107,6 +109,7 @@ export function createSubscriptionProvider(opts: {
               if (block.type === 'text') assistantText += block.text;
             }
           } else if (msg.type === 'result') {
+            usage = fromAnthropicUsage(msg.usage, msg.num_turns, msg.total_cost_usd);
             if (msg.subtype === 'success') {
               resultSessionId = msg.session_id;
               stopReason = msg.stop_reason ?? 'end_turn';
@@ -125,7 +128,7 @@ export function createSubscriptionProvider(opts: {
       }
 
       if (resultSessionId) await saveAgentSession(opts.sessionDir, resultSessionId);
-      return { text, stopReason, sessionId: resultSessionId };
+      return { text, stopReason, sessionId: resultSessionId, ...(usage ? { usage } : {}) };
     },
   };
 }
@@ -139,6 +142,11 @@ async function readAgentSession(sessionDir: string): Promise<string | undefined>
   } catch {
     return undefined;
   }
+}
+
+/** "New conversation": forget the SDK transcript id so the next turn starts a fresh session. */
+export async function clearAgentSession(sessionDir: string): Promise<void> {
+  await rm(path.join(sessionDir, SESSION_FILE), { force: true });
 }
 
 async function saveAgentSession(sessionDir: string, sessionId: string): Promise<void> {

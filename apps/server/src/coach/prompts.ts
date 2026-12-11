@@ -76,9 +76,34 @@ function bugSection(
   return lines;
 }
 
-export function buildCoachUserPrompt(input: CoachPromptInputs): string {
+/** Events of the log shown verbatim to the coach (the snapshot summarizes the rest). */
+export const COACH_RECENT_EVENTS = 40;
+
+export interface CoachUserPrompt {
+  prompt: string;
+  /**
+   * Length of the prompt's stable prefix (brief + interviewer notes: identical for every hint
+   * of a session). API-key providers mark it for prompt caching (SPEC §7).
+   */
+  cachePrefixChars: number;
+}
+
+/**
+ * The coach's user message. Stable parts first (brief, interviewer notes) so they form a
+ * cacheable prefix; the per-request parts (question, rung, snapshot, events, diff) follow.
+ */
+export function buildCoachPrompt(input: CoachPromptInputs): CoachUserPrompt {
   const snapshot = buildProcessSnapshot(input.recentEvents, input.manifest);
-  const lines = [
+  const prefix = [
+    'CANDIDATE-FACING BRIEF',
+    input.brief.trim() || '(empty)',
+    '',
+    'INTERVIEWER NOTES (hidden — use them to judge, do not read them out)',
+    input.notes.trim() || '(none)',
+    '',
+    '',
+  ].join('\n');
+  const rest = [
     input.question && input.question.trim()
       ? `The candidate asked: ${JSON.stringify(input.question.trim())}`
       : 'The candidate pressed the coach button with no question.',
@@ -89,19 +114,17 @@ export function buildCoachUserPrompt(input: CoachPromptInputs): string {
     'PROCESS SNAPSHOT',
     formatProcessSnapshot(snapshot),
     '',
-    'RECENT EVENT LOG (last 40 events)',
-    formatRecentEvents(input.recentEvents, 40),
+    `RECENT EVENT LOG (last ${COACH_RECENT_EVENTS} events)`,
+    formatRecentEvents(input.recentEvents, COACH_RECENT_EVENTS),
     '',
     'CURRENT DIFF VS PRISTINE WORKSPACE',
     input.diff.text || '(no diff)',
     '',
-    'CANDIDATE-FACING BRIEF',
-    input.brief.trim() || '(empty)',
-    '',
-    'INTERVIEWER NOTES (hidden — use them to judge, do not read them out)',
-    input.notes.trim() || '(none)',
-    '',
     'Reply with one short hint (2-4 sentences) and nothing else. No code blocks, no patches, no file contents.',
-  ];
-  return lines.join('\n');
+  ].join('\n');
+  return { prompt: prefix + rest, cachePrefixChars: prefix.length };
+}
+
+export function buildCoachUserPrompt(input: CoachPromptInputs): string {
+  return buildCoachPrompt(input).prompt;
 }
