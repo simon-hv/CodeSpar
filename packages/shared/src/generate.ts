@@ -79,12 +79,30 @@ export const CompanyProfile = z.strictObject({
 });
 export type CompanyProfile = z.infer<typeof CompanyProfile>;
 
-/** Calibration heuristics (SPEC §3 targets). Only counts + flags. */
+/** Codebase size target for a seniority × duration (SPEC §8, research doc §5). */
+export const SizeTarget = z.strictObject({
+  /** Source + test files (what the candidate reads), [min, max]. */
+  files: z.tuple([z.number().int(), z.number().int()]),
+  /** Non-blank source + test lines, [min, max]. */
+  loc: z.tuple([z.number().int(), z.number().int()]),
+  /** Cap on every workspace file (config, data and README included). */
+  maxTotalFiles: z.number().int(),
+});
+export type SizeTarget = z.infer<typeof SizeTarget>;
+
+/** Calibration heuristics (SPEC §8 size targets). Only counts + flags. */
 export const Calibration = z.strictObject({
+  /** Source + test files (config, README and data fixtures excluded). */
   files: z.number().int(),
+  sourceFiles: z.number().int(),
+  testFiles: z.number().int(),
+  /** Every file of the starting workspace. */
+  totalFiles: z.number().int(),
   loc: z.number().int(),
+  target: SizeTarget,
   filesInRange: z.boolean(),
   locInRange: z.boolean(),
+  totalFilesOk: z.boolean(),
   /** 2–4 bugs of at least 2 different kinds (count deliberately not exposed). */
   bugsOk: z.boolean(),
   featureOk: z.boolean(),

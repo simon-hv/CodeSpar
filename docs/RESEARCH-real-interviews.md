@@ -168,7 +168,12 @@ The request is written like a PM ticket in an existing repo:
 
 What the generator does today (from `prompts.ts`, `design.ts`, `calibration.ts`, `pipeline.ts`):
 
-- Size gate is **fixed**: 10–25 files, 500–1,500 LOC (tests included), whatever the difficulty or duration.
+- Size target is **scaled by seniority × duration** (§5 table, `sizeTarget()` in `calibration.ts`,
+  since kanban t_22579c3b; it was a fixed 10–25 files / 500–1,500 LOC before). Files count only what
+  the candidate reads (source + test); config, README and data fixtures are capped separately
+  (max files + 8 in total). The prompts ask for a few cohesive modules (no single-function or
+  barrel files, ≤ 2 folder levels, one test file per main module), and the brief's tour must name
+  the 2–4 files to start from. The gate is soft: one design retry, then advice in the repair round.
 - Design: **2–4 bugs of different kinds** (easy 2, medium 3, hard 4) + **exactly one feature**
   (≈ 15–25 min). At least one bug fails a visible test and at least one is hidden-only, reported as a ticket.
 - Visible tests: 15–30 tests on existing behaviour; **the feature is never tested in visible tests**.
@@ -187,7 +192,7 @@ would at work", constraints, "leave tests behind").
 |---|---|---|---|
 | Structure | 3–5 **ordered stages**, later ones optional/stretch; sometimes a mid-session change request | "Fix all bugs" + "one feature", all at once | **Major**: no stages, no stretch, no change request |
 | Bugs | 1 warm-up bug (AI rounds); 2–3 only in AI-free debug rounds | 2–4, count scales with difficulty | Too many for 45–60 min with a feature; difficulty knob is the wrong one |
-| Codebase size | "few hundred lines"; ~500 LOC / 7 modules for 75 min; big repos are dropped as too slow to explore | 500–1,500 LOC, 10–25 files, fixed | Upper half is too big, not scaled by duration |
+| Codebase size | "few hundred lines"; ~500 LOC / 7 modules for 75 min; big repos are dropped as too slow to explore | Scaled by seniority × duration (§5), e.g. mid/60 = 8–12 source + test files, 450–800 LOC; config counted separately | Closed (was 10–25 files / 500–1,500 LOC fixed). The `subscription-billing-ts` seed is still above every target |
 | Core work | The feature or algorithm is the main event (Meta: 120+ lines, harder than LC medium) | Feature ≈ 15–25 min, bugs carry most of the weight | Bugs take most of the time instead of the feature |
 | Optimisation / scale stage | Common (Meta phase 3, Google pilot, Bakery stage 3), checked by tiered data or "touch count" tests | None (no perf bug kind, no perf stage) | Missing |
 | Ambiguity | Deliberate policy gaps that need clarifying questions or stated assumptions (Canva, Rippling, Ramp, Cerebras) | Brief must be "precise enough to implement and to be graded by tests" | Missing for mid+/senior; nobody answers clarifying questions |
@@ -203,7 +208,8 @@ would at work", constraints, "leave tests behind").
 ## 5. Difficulty calibration: seniority × duration → expected scope
 
 Working time ≈ duration − 10 min (orientation + wrap-up). LOC is non-blank source **and** test lines
-in the starting workspace, excluding fixed config. "Stage" = one numbered item in the brief with its own
+in the starting workspace, excluding fixed config; "files" = source + test files (config, README and
+data fixtures not counted). "Stage" = one numbered item in the brief with its own
 "done when" and its own failing visible test(s).
 
 | Seniority | 45 min | 60 min (default) | 75–90 min |
@@ -292,10 +298,11 @@ Ordered by impact. The file references are where the change lands. None of this 
    hint ladder) referenced by stage id. Keep the `ProblemManifest` change backward compatible for the seeds.
 2. **Cut the bug count**: `designIssues` should accept 1–2 bugs (default 1 for ≤ 45 min, 1–2
    for 60+), different kinds when there are 2. Stop mapping difficulty to 2/3/4 bugs (`prompts.ts` l.83).
-3. **Scale the size gate with duration and seniority** (`calibration.ts`): replace the fixed
-   `FILES_RANGE`/`LOC_RANGE` with `sizeTarget(seniority, duration)` from the §5 table (e.g. mid/60 =
-   8–12 files, 450–800 LOC). Feed it into `SYSTEM`, `designPrompt` and `calibrationAdvice`. Also count
-   stages (≥ 3 for 60 min) and the sum of `est_minutes` (≤ duration − 10).
+3. **Scale the size gate with duration and seniority** (`calibration.ts`): **done** (t_22579c3b):
+   `sizeTarget(seniority, duration)` from the §5 table feeds `system()`, `designPrompt`, the design
+   plan check and `calibrationAdvice`; files = source + test only, total files capped separately.
+   Still open: count stages (≥ 3 for 60 min) and the sum of `est_minutes` (≤ duration − 10) once
+   stages exist (#1).
 4. **Default duration 60** (`pipeline.ts` l.228, prompts' `?? 50`), and keep 45/75/90 as choices.
 5. **Seniority drives ambiguity and stretch, not bugs** (`pipeline.ts` difficulty default,
    `designPrompt`): pass a `level: junior | mid | senior | staff` derived from `analysis.seniority`.

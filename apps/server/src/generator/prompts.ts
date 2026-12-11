@@ -1,18 +1,26 @@
-import type { CompanyProfile, Difficulty } from '@codespar/shared';
-import { FILES_RANGE, LOC_RANGE } from './calibration.js';
+import type { CompanyProfile, Difficulty, SizeTarget } from '@codespar/shared';
+import { describeTarget } from './calibration.js';
 import { BUG_KINDS, type OfferAnalysis, type ProblemDesign } from './design.js';
 import type { LanguageTemplate } from './templates.js';
 
 /** Prompts for each generator step (SPEC §8). Replies are parsed by pipeline.ts. */
 
-export const SYSTEM = `You are a staff engineer who designs realistic live-coding interview exercises for
+/**
+ * System prompt. `target` (seniority × duration, calibration.ts) is unknown during the offer
+ * analysis, which only gets the generic size wording.
+ */
+export function system(target?: SizeTarget): string {
+  const size = target
+    ? `Size: ${describeTarget(target)}.`
+    : 'Size: a few hundred lines in a handful of files.';
+  return `You are a staff engineer who designs realistic live-coding interview exercises for
 "AI-assisted" interviews: the candidate gets a small but real-looking codebase with a few planted
 bugs and one feature to add, and solves it in 45–60 minutes with an AI coding agent.
 
 Quality bar:
 - The codebase looks like a slice of a real product (domain vocabulary, sensible module split,
-  realistic data), not a kata. Small enough to read: ${FILES_RANGE.join('–')} files,
-  ${LOC_RANGE.join('–')} lines of code in total (tests included).
+  realistic data), not a kata. It is SMALL, like real interview repos: a candidate gets oriented
+  in about 5 minutes. ${size} Prefer a few cohesive, fuller modules over many tiny files.
 - Bugs are the kind that ship to production: off-by-one at a boundary, wrong rounding, race
   between awaits, timezone/date edge, wrong assumption about an API contract, stale cache…
   Each one is fixable in a few lines once understood. Never mark bugs in the code (no "BUG",
@@ -21,6 +29,7 @@ Quality bar:
   fixtures), injectable clock when time matters.
 
 Follow the requested output format EXACTLY. No commentary outside of it.`;
+}
 
 export const FILE_FORMAT = `Output format: one block per file, whole file content, nothing else:
 
@@ -116,11 +125,26 @@ Return ONE JSON object:
 }`;
 }
 
+/** Size + layout rules that keep the codebase navigable (design step). */
+function layoutRules(t: LanguageTemplate, target: SizeTarget): string {
+  const src = t.language === 'typescript' ? 'src/' : 'the package';
+  const tests = t.language === 'typescript' ? 'tests/<module>.test.ts' : 'tests/test_<module>.py';
+  return `- Size: ${describeTarget(target)}. The fixed config files and README do not count
+  towards the source + test files.
+- Fewer, fuller files: a few cohesive modules a new hire can map in 5 minutes, e.g. the domain
+  model, the core logic, one adapter/IO module (store, HTTP routes or CLI), the entry point, and a
+  data/ or fixtures/ folder if the domain needs sample data. Each module holds a real chunk of
+  behaviour (typically 60–200 lines): no single-function files, no index/barrel files that only
+  re-export, no deep folder trees (at most 2 folder levels under ${src}).
+- Tests: a few test files, one per main module (${tests}), not one per tiny module.`;
+}
+
 export function designPrompt(
   offer: string,
   analysis: OfferAnalysis,
   t: LanguageTemplate,
   prefs: Prefs,
+  target: SizeTarget,
   feedback?: string,
   company?: CompanyProfile,
 ): string {
@@ -155,7 +179,8 @@ Requirements:
   caught by hidden tests but is described as a user-facing symptom (support ticket) in the brief.
 - Exactly one feature, small but real (≈ 15–25 min of work), with precise acceptance criteria
   that hidden tests can check through public entry points.
-- Plan ${FILES_RANGE.join('–')} files in total, INCLUDING the fixed config files and tests.
+${layoutRules(t, target)}
+- "files" lists every file you will write (source, tests, README, data), not the fixed config.
 - Tests only use stable public entry points (exported functions/classes or HTTP routes), so any
   reasonable fix passes.
 ${feedback ? `\nYour previous design was rejected: ${feedback}\n` : ''}
@@ -193,9 +218,10 @@ Runtime conventions:
 ${t.conventions(d.package_name)}
 
 Rules:
-- Write every file of the plan except the fixed config files. Realistic code with a few useful
-  comments; no comment may hint at the bugs that will later be planted.
-- Visible tests (${t.language === 'typescript' ? 'tests/*.test.ts' : 'tests/test_*.py'}): 15–30 focused tests on existing behaviour. For each bug with
+- Write exactly the files of the plan (no extra modules, no index/barrel files) except the fixed
+  config files. Realistic code with a few useful comments; no comment may hint at the bugs that
+  will later be planted.
+- Visible tests (${t.language === 'typescript' ? 'tests/*.test.ts' : 'tests/test_*.py'}, a few files, one per main module): 15–30 focused tests on existing behaviour. For each bug with
   caught_by_visible_test=true, include at least one test that passes on this correct code and
   would FAIL once that bug is planted. Do NOT test the new feature in visible tests (it is graded
   by hidden tests) and do not test the hidden-only bugs.
@@ -294,9 +320,11 @@ search, propose edits the candidate accepts or rejects, and run commands the can
 order and stop cleanly.
 
 ## What you're working on
-<Short tour of the codebase: language, main modules/folders and what each does, where the
-tests live, "start with README.md". File and module names are fine here; never say where a
-problem is.>
+<Orientation in 3–8 lines, so the candidate knows where to look within minutes: one sentence on
+the language/stack, then a short list of the 2–4 files that matter to find your way (the entry
+point, the core logic module, where the tests live), each with its path in backticks and what it
+holds; one closing line for the rest ("start with README.md"). Pick files by their ROLE in the
+codebase, never because a problem is there; never say where a problem is.>
 
 ## Your tasks
 <One task per reported problem (${d.bugs.length}), in a sensible order (a problem caught by a red

@@ -177,10 +177,12 @@ export class FakeProvider implements LlmProvider {
   readonly name = 'fake';
   readonly calls: string[] = [];
   readonly prompts: string[] = [];
+  readonly systems: string[] = [];
 
   async complete(req: CompletionRequest): Promise<string> {
     const p = req.prompt;
     this.prompts.push(p);
+    this.systems.push(req.system ?? '');
     const reply = p.startsWith('Analyse this job offer')
       ? ['analyze', JSON.stringify(ANALYSIS)]
       : p.startsWith('Build a company profile')

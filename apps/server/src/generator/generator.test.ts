@@ -9,7 +9,7 @@ import { parse as parseYaml } from 'yaml';
 import type { ValidationReport } from '../problems/validate.js';
 import type { CompletionRequest } from '../llm/provider.js';
 import { BRIEF_SECTIONS, briefLeaks, briefStructureIssues } from './brief.js';
-import { calibrate } from './calibration.js';
+import { calibrate, sizeTarget } from './calibration.js';
 import { designIssues, ProblemDesign } from './design.js';
 import { extractJson, parseFileBlocks, safeRelPath } from './fileBlocks.js';
 import type { Transport } from '../net/fetcher.js';
@@ -181,15 +181,16 @@ describe('design calibration', () => {
     expect(designIssues(hiddenOnly).join()).toMatch(/visible test/);
   });
 
-  it('counts files and non-blank code lines', () => {
+  it('counts source + test files and non-blank code lines', () => {
     const ws = new Map([
       ['src/a.ts', 'a\n\nb\n'],
       ['README.md', 'x\ny\n'],
       ['.gitignore', 'node_modules\n'],
     ]);
-    const c = calibrate(ws, ['.ts'], design);
+    const c = calibrate(ws, ['.ts'], design, sizeTarget('mid', 60));
     expect(c).toMatchObject({
-      files: 2,
+      files: 1,
+      totalFiles: 3,
       loc: 2,
       filesInRange: false,
       locInRange: false,
