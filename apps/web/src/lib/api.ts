@@ -1,5 +1,6 @@
 import {
   type AnthropicProviderKind,
+  BaselineResponse,
   CoachHistoryResponse,
   OpenRouterModelsResponse,
   ProviderModelsResponse,
@@ -114,6 +115,9 @@ export const api = {
   files: (id: string) => request(FileTreeResponse, `/api/sessions/${enc(id)}/files`),
   readFile: (id: string, path: string) =>
     request(FileContentResponse, `/api/sessions/${enc(id)}/files/content?path=${enc(path)}`),
+  /** Session-start content of a file (`content: null` = new file), for the change markers. */
+  baseline: (id: string, path: string) =>
+    request(BaselineResponse, `/api/sessions/${enc(id)}/baseline?path=${enc(path)}`),
   writeFile: (id: string, path: string, content: string) =>
     request(FileWriteResponse, `/api/sessions/${enc(id)}/files/content`, {
       method: 'PUT',

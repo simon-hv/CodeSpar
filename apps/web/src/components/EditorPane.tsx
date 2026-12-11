@@ -1,6 +1,7 @@
 import Editor, { type OnMount } from '@monaco-editor/react';
 import type * as MonacoApi from 'monaco-editor';
 import { useCallback, useEffect, useRef } from 'react';
+import { attachChangeMarkers, type BaselineLoader } from '../lib/changeMarkers';
 import { isDirty, type EditorTab } from '../lib/editorTabs';
 import { languageForPath } from '../lib/language';
 import { closeTabShortcutLabel, isMacPlatform } from '../lib/shortcuts';
@@ -18,6 +19,8 @@ export interface EditorPaneProps {
   reveal?: EditorReveal | null;
   /** Go to definition / peek "open" landed in another workspace file. */
   onOpenLocation?: (location: EditorLocation) => void;
+  /** Session-start content of a file, for the gutter change markers (none when omitted). */
+  loadBaseline?: BaselineLoader;
 }
 
 export interface EditorLocation {
@@ -147,6 +150,9 @@ export function EditorPane(props: EditorPaneProps) {
       },
     };
     opener.current = (monaco as typeof MonacoApi).editor.registerEditorOpener(handler);
+    // Added / modified / deleted lines vs the session-start file (VS Code dirty diff).
+    const markers = attachChangeMarkers(editor, () => latest.current.loadBaseline);
+    editor.onDidDispose(() => markers.dispose());
     requestAnimationFrame(relayout);
     applyReveal();
   };

@@ -98,6 +98,17 @@ export type FileTreeResponse = z.infer<typeof FileTreeResponse>;
 export const FileContentResponse = z.strictObject({ path: z.string(), content: z.string() });
 export type FileContentResponse = z.infer<typeof FileContentResponse>;
 
+/**
+ * `GET /api/sessions/:id/baseline?path=` — the file as it was at session start (the problem's
+ * public `workspace/`), for the editor's change markers. `content: null` = not in the baseline
+ * (a new file).
+ */
+export const BaselineResponse = z.strictObject({
+  path: z.string(),
+  content: z.string().nullable(),
+});
+export type BaselineResponse = z.infer<typeof BaselineResponse>;
+
 /** `PUT /api/sessions/:id/files/content` */
 export const FileWriteRequest = z.strictObject({
   path: WorkspacePath,

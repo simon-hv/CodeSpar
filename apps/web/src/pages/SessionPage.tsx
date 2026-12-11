@@ -246,6 +246,23 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
     async (path: string) => (await api.readFile(sessionId, path)).content,
     [sessionId],
   );
+  // ---------------------------------------------------------------- change markers
+  // The baseline (problem workspace at session start) never changes: fetch each file once.
+  const baselines = useRef(new Map<string, Promise<string | null>>());
+  const loadBaseline = useCallback(
+    (path: string) => {
+      let cached = baselines.current.get(path);
+      if (!cached) {
+        cached = api.baseline(sessionId, path).then((r) => r.content);
+        // A failed fetch (sealed, network) is retried on the next update.
+        cached.catch(() => baselines.current.delete(path));
+        baselines.current.set(path, cached);
+      }
+      return cached;
+    },
+    [sessionId],
+  );
+
   const workspaceIndex = useWorkspaceModels({
     entries: filesQuery.data?.entries,
     live,
@@ -557,6 +574,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
                   }
                   reveal={reveal}
                   onOpenLocation={openLocation}
+                  loadBaseline={live ? loadBaseline : undefined}
                 />
               </Panel>
               <ResizeHandle orientation="vertical" />

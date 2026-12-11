@@ -442,6 +442,14 @@ export class SessionManager {
     return session;
   }
 
+  /**
+   * The problem's public `workspace/` a running session was copied from (its baseline for the
+   * editor's change markers). Refused while sealed, like every candidate-facing read.
+   */
+  baselineDir(id: string): string {
+    return path.join(this.livePublic(id).problem.dir, 'workspace');
+  }
+
   /** Server-side only: whether the session is sealed by an in-flight end/debrief. */
   isSealed(id: string): boolean {
     return this.sessions.get(id)?.sealed ?? false;
