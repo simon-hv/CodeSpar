@@ -43,6 +43,7 @@ export function buildSystemPrompt({ brief, mode }: BuildSystemInput): string {
           '- run_command: ask to run a shell command in the container; the candidate must approve it.',
         ]
       : []),
+    'The workspace (/workspace) is a git repo with one `baseline` commit of the starting code: `git diff` shows every change since the start (yours and the candidate\'s); `.git` is not reachable through the file tools.',
     '',
     'Rules:',
     '- Ground every claim in the brief, the open file or a tool result. Do not invent APIs or file contents.',

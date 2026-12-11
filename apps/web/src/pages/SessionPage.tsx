@@ -14,7 +14,7 @@ import { SettingsDialog } from '../components/SettingsDialog';
 import { BottomPanel, type RunState } from '../components/BottomPanel';
 import { BriefView } from '../components/BriefView';
 import { CoachView } from '../components/CoachView';
-import type { BottomTab } from '../components/bottomTabs';
+import { DEFAULT_BOTTOM_TAB, type BottomTab } from '../components/bottomTabs';
 import { dialogButton } from '../components/buttonStyles';
 import { Dialog } from '../components/Dialog';
 import { EditorPane, type EditorLocation, type EditorReveal } from '../components/EditorPane';
@@ -29,6 +29,7 @@ import { TopBar } from '../components/TopBar';
 import { api } from '../lib/api';
 import { initialTabs, isDirty, tabsReducer } from '../lib/editorTabs';
 import { navigate } from '../lib/router';
+import { useCloseTabShortcut } from '../lib/shortcuts';
 import type { TimerPhase } from '../lib/timer';
 import { useSessionSocket } from '../lib/useSessionSocket';
 import { useWorkspaceModels } from '../lib/useWorkspaceModels';
@@ -190,6 +191,13 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [saveFile]);
 
+  // Ctrl/Cmd+W (installed app / fullscreen only, see lib/shortcuts) and Ctrl/Cmd+Alt+W close
+  // the active tab like its ×.
+  useCloseTabShortcut(() => {
+    const active = tabsRef.current.active;
+    if (active) closeTab(active);
+  });
+
   // ---------------------------------------------------------------- side bar (Explorer / Search)
   const [sideView, setSideView] = useState<SideView>('explorer');
   const [searchFocus, setSearchFocus] = useState(0);
@@ -238,6 +246,23 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
     async (path: string) => (await api.readFile(sessionId, path)).content,
     [sessionId],
   );
+  // ---------------------------------------------------------------- change markers
+  // The baseline (problem workspace at session start) never changes: fetch each file once.
+  const baselines = useRef(new Map<string, Promise<string | null>>());
+  const loadBaseline = useCallback(
+    (path: string) => {
+      let cached = baselines.current.get(path);
+      if (!cached) {
+        cached = api.baseline(sessionId, path).then((r) => r.content);
+        // A failed fetch (sealed, network) is retried on the next update.
+        cached.catch(() => baselines.current.delete(path));
+        baselines.current.set(path, cached);
+      }
+      return cached;
+    },
+    [sessionId],
+  );
+
   const workspaceIndex = useWorkspaceModels({
     entries: filesQuery.data?.entries,
     live,
@@ -246,13 +271,15 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
   });
   const refreshIndexed = workspaceIndex.refresh;
 
-  const anyDirty = tabsState.tabs.some(isDirty);
+  // While the session runs, ask before leaving the page: in a normal browser tab, Ctrl/Cmd+W
+  // cannot be intercepted and would otherwise close the whole session without warning (unsaved
+  // edits are covered too: they only exist while live). No guard once the session has ended.
   useEffect(() => {
-    if (!anyDirty) return;
+    if (!live) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [anyDirty]);
+  }, [live]);
 
   // ---------------------------------------------------------------- live updates
   const treeRefresh = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -305,7 +332,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
   useSessionSocket(sessionId, live, onSocketMessage);
 
   // ---------------------------------------------------------------- bottom panel
-  const [bottomTab, setBottomTab] = useState<BottomTab>('Terminal');
+  const [bottomTab, setBottomTab] = useState<BottomTab>(DEFAULT_BOTTOM_TAB);
   // The dialog loads the settings itself: every opener only toggles it.
   const [settingsOpen, setSettingsOpen] = useState(false);
   const openSettings = useCallback(() => setSettingsOpen(true), []);
@@ -316,6 +343,13 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
     },
     [live, sessionId],
   );
+  // The page opens on the brief: log it once, like an explicit click on the tab.
+  const initialBriefLogged = useRef(false);
+  useEffect(() => {
+    if (DEFAULT_BOTTOM_TAB !== 'Brief' || !live || initialBriefLogged.current) return;
+    initialBriefLogged.current = true;
+    api.logEvent(sessionId, { type: 'brief_opened' });
+  }, [live, sessionId]);
 
   const output = useRef<OutputHandle>(null);
   const runAbort = useRef<AbortController | null>(null);
@@ -540,6 +574,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
                   }
                   reveal={reveal}
                   onOpenLocation={openLocation}
+                  loadBaseline={live ? loadBaseline : undefined}
                 />
               </Panel>
               <ResizeHandle orientation="vertical" />

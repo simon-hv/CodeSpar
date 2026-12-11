@@ -98,11 +98,11 @@ export function CoachView({ sessionId, live }: CoachViewProps) {
                   </span>
                 </div>
                 {entry.question && (
-                  <div className="mb-1 whitespace-pre-wrap text-[11px] text-ide-muted">
+                  <div className="mb-1 whitespace-pre-wrap text-[11px] text-ide-muted [overflow-wrap:anywhere]">
                     Q: {entry.question}
                   </div>
                 )}
-                <div className="whitespace-pre-wrap text-xs leading-relaxed text-white">
+                <div className="whitespace-pre-wrap text-xs leading-relaxed text-white [overflow-wrap:anywhere]">
                   {entry.hint}
                 </div>
               </div>

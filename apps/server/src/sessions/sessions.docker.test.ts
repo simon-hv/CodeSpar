@@ -152,6 +152,76 @@ describe.skipIf(!enabled)('session runner (docker)', () => {
     expect(inside.output).toMatch(/Read-only file system|Permission denied/);
   }, 300_000);
 
+  it('workspace is a git repo with one baseline commit of the public files only', async () => {
+    const id = await create();
+    const cid = docker('inspect', '-f', '{{.Id}}', containerName(id));
+    const sh = async (script: string) => {
+      const r = await execCapture(cid, ['sh', '-c', script]);
+      expect(r.exitCode, r.output).toBe(0);
+      return r.output;
+    };
+    expect(await sh('git status --porcelain')).toBe('');
+    expect((await sh('git rev-list --all --count')).trim()).toBe('1');
+    expect((await sh('git log --format="%an <%ae>|%s"')).trim()).toBe(
+      'CodeSpar <baseline@codespar.local>|baseline',
+    );
+    // Committed tree == the public workspace the candidate got (symlink skipped, no hidden/).
+    expect((await sh('git ls-files')).trim().split('\n').sort()).toEqual([
+      'src/__init__.py',
+      'src/calc.py',
+      'src/main.py',
+      'tests/__init__.py',
+      'tests/test_calc.py',
+    ]);
+    // No object in the repo (compressed on disk, so the filesystem grep can't see) is hidden data.
+    expect(await sh('git cat-file --batch-all-objects --batch')).not.toContain(CANARY);
+
+    const put = await app.inject({
+      method: 'PUT',
+      url: `/api/sessions/${id}/files/content`,
+      payload: { path: 'src/calc.py', content: 'def add(a, b):\n    return a + b\n' },
+    });
+    expect(put.statusCode).toBe(200);
+    expect((await sh('git status --porcelain')).trim()).toBe('M src/calc.py');
+    const diff = await sh('git diff');
+    expect(diff).toContain('-    return a - b');
+    expect(diff).toContain('+    return a + b');
+    // git stash works (read-only rootfs, HOME=/tmp, host uid) and restores the edit.
+    await sh('git stash -q && git diff --quiet && git stash pop -q');
+    expect((await sh('git status --porcelain')).trim()).toBe('M src/calc.py');
+    // Caches produced by a test run stay out of `git status`.
+    await sh('mkdir -p .pytest_cache __pycache__ && touch .pytest_cache/x __pycache__/y.pyc');
+    expect((await sh('git status --porcelain')).trim()).toBe('M src/calc.py');
+
+    // .git is invisible to the tree and search, and unreachable through the file API.
+    const tree = await app.inject({ method: 'GET', url: `/api/sessions/${id}/files` });
+    expect(tree.statusCode).toBe(200);
+    expect(tree.body).not.toContain('.git');
+    const search = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${id}/search?q=baseline`,
+    });
+    expect(search.statusCode).toBe(200);
+    expect(search.json().files ?? search.json()).not.toContainEqual(
+      expect.objectContaining({ path: expect.stringContaining('.git') }),
+    );
+    expect(search.body).not.toContain('.git/');
+    for (const p of ['.git/config', '.git/HEAD', '.git/info/exclude']) {
+      const get = await app.inject({
+        method: 'GET',
+        url: `/api/sessions/${id}/files/content?path=${encodeURIComponent(p)}`,
+      });
+      expect(get.statusCode).toBe(403);
+      const write = await app.inject({
+        method: 'PUT',
+        url: `/api/sessions/${id}/files/content`,
+        payload: { path: p, content: 'pwned' },
+      });
+      expect(write.statusCode).toBe(403);
+    }
+    expect(await sh('git config user.email')).toContain('baseline@codespar.local');
+  }, 300_000);
+
   it('streams Test runs and sees host-side edits (bind mount)', async () => {
     const id = await create();
     const runTest = async () => {

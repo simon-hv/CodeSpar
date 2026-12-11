@@ -41,7 +41,11 @@ body {
   overflow: hidden;
 }
 
-/* Brief (react-markdown output). */
+/* Brief and agent replies (react-markdown output). Long tokens (identifiers, ISO dates, URLs)
+   wrap inside the bubble; code blocks keep their lines and scroll horizontally instead. */
+.markdown {
+  overflow-wrap: anywhere;
+}
 .markdown h1 {
   @apply mt-2 mb-3 text-xl font-semibold text-white;
 }
@@ -71,6 +75,8 @@ body {
 }
 .markdown pre {
   @apply my-3 overflow-auto rounded bg-ide-panel p-3;
+  overflow-wrap: normal;
+  white-space: pre;
 }
 .markdown pre code {
   @apply bg-transparent p-0 text-ide-text;

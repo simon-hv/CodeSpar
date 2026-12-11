@@ -1,8 +1,10 @@
 import Editor, { type OnMount } from '@monaco-editor/react';
 import type * as MonacoApi from 'monaco-editor';
 import { useCallback, useEffect, useRef } from 'react';
+import { attachChangeMarkers, type BaselineLoader } from '../lib/changeMarkers';
 import { isDirty, type EditorTab } from '../lib/editorTabs';
 import { languageForPath } from '../lib/language';
+import { closeTabShortcutLabel, isMacPlatform } from '../lib/shortcuts';
 import { modelUri, workspacePathOf } from '../lib/workspaceIndex';
 
 export interface EditorPaneProps {
@@ -17,6 +19,8 @@ export interface EditorPaneProps {
   reveal?: EditorReveal | null;
   /** Go to definition / peek "open" landed in another workspace file. */
   onOpenLocation?: (location: EditorLocation) => void;
+  /** Session-start content of a file, for the gutter change markers (none when omitted). */
+  loadBaseline?: BaselineLoader;
 }
 
 export interface EditorLocation {
@@ -32,6 +36,10 @@ export interface EditorReveal extends EditorLocation {
   /** Distinguishes two clicks on the same result. */
   seq: number;
 }
+
+/** Ctrl/Cmd+W only reaches the page in an installed app window or fullscreen: show the
+ * alternative that always works (see lib/shortcuts). */
+const closeTitle = `Close (${closeTabShortcutLabel(isMacPlatform())})`;
 
 /** Monaco models live at `file:///workspace/<path>` (one per file: tabs + background index). */
 const modelPath = modelUri;
@@ -142,6 +150,9 @@ export function EditorPane(props: EditorPaneProps) {
       },
     };
     opener.current = (monaco as typeof MonacoApi).editor.registerEditorOpener(handler);
+    // Added / modified / deleted lines vs the session-start file (VS Code dirty diff).
+    const markers = attachChangeMarkers(editor, () => latest.current.loadBaseline);
+    editor.onDidDispose(() => markers.dispose());
     requestAnimationFrame(relayout);
     applyReveal();
   };
@@ -177,6 +188,7 @@ export function EditorPane(props: EditorPaneProps) {
               <button
                 type="button"
                 aria-label={`Close ${t.path}`}
+                title={closeTitle}
                 onClick={(e) => {
                   e.stopPropagation();
                   props.onClose(t.path);

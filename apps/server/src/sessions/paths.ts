@@ -44,11 +44,18 @@ export function isIgnoredPath(rel: string): boolean {
   return rel.split('/').some((seg) => IGNORED_DIRS.has(seg));
 }
 
-/** Validates the shape of a workspace-relative path and returns its segments. */
+/**
+ * Validates the shape of a workspace-relative path and returns its segments. Anything inside a
+ * `.git` directory (the session's baseline repo) is off limits to the file API and the agent's
+ * file tools: git's internals are only reachable through `git` in the container.
+ */
 export function parseWorkspacePath(rel: unknown): string[] {
   const parsed = WorkspacePath.safeParse(rel);
   if (!parsed.success) throw new PathError('invalid path', 400);
-  return parsed.data.split('/');
+  const segments = parsed.data.split('/');
+  if (segments.some((s: string) => s.toLowerCase() === '.git'))
+    throw new PathError('.git is not accessible', 403);
+  return segments;
 }
 
 /**
@@ -118,6 +125,28 @@ export async function readWorkspaceFileIfExists(root: string, rel: string): Prom
   } catch (err) {
     if (err instanceof PathError && err.statusCode === 404) return null;
     if (err instanceof PathError && (err.statusCode === 415 || err.statusCode === 413)) return null;
+    throw err;
+  }
+}
+
+/**
+ * Baseline of a workspace file: its content in the problem's public `workspace/` (what the
+ * session was copied from), or `null` when it is not part of it. Mirrors `copyWorkspace`:
+ * ignored dirs and symlinks were never copied, so they have no baseline (a symlink planted in
+ * the problem workspace may point at `hidden/`: it is never followed). Same path rules as the
+ * file API (`parseWorkspacePath` + `resolveInWorkspace`).
+ */
+export async function readBaselineFile(
+  baselineRoot: string,
+  rel: unknown,
+): Promise<{ rel: string; content: string | null }> {
+  const relPath = parseWorkspacePath(rel).join('/');
+  if (isIgnoredPath(relPath)) return { rel: relPath, content: null };
+  try {
+    return { rel: relPath, content: (await readWorkspaceFile(baselineRoot, relPath)).content };
+  } catch (err) {
+    if (err instanceof PathError && [403, 404, 413, 415].includes(err.statusCode))
+      return { rel: relPath, content: null };
     throw err;
   }
 }

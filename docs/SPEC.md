@@ -108,11 +108,31 @@ Rules:
   builds (cached) the problem image, starts one container: workspace bind-mounted at
   `/workspace`, `--network none` (unless the manifest says otherwise), memory/CPU/pids limits,
   non-root user, label `mock-coding.session=<id>`. Hidden files are never mounted.
+- Git baseline: every problem image gets git at build time (`GIT_INSTALL_STEP` in
+  `problems/docker.ts`: apt `--no-install-recommends` + lists cleaned, or `apk --no-cache`; put
+  before the workspace `COPY`, appended after `USER root` to a custom Dockerfile). The step is
+  part of the hashed Dockerfile, so images cached before it get a new tag and are rebuilt. Right
+  after the container starts, the server `docker exec`s `GIT_BASELINE_SCRIPT` (as the host uid)
+  in the bind-mounted `/workspace`: `git init` (branch `main`), repo-local identity
+  `CodeSpar <baseline@codespar.local>` (so the candidate can commit), build/cache dirs in
+  `.git/info/exclude`, `git add -A`, one commit `baseline`. It runs at session start, not in the
+  image, because the bind mount hides the image's `/workspace`. The commit therefore holds
+  exactly the session copy of `workspace/` (a `.git` in a problem workspace is never copied);
+  hidden data can't be in it. Best effort: on failure the half-made `.git` is removed, a warning
+  is logged and the session runs without a repo. `.git` is hidden from the tree, search, watcher
+  and debrief/coach diffs, and any file API/agent file-tool path with a `.git` segment gets 403;
+  git itself is only used from the terminal or the agent's `run_command`.
 - Terminal: `docker exec` with TTY streamed over `/ws/sessions/<id>/terminal` to xterm
   (resize supported). The Run/Test buttons run manifest commands in a new exec and stream
   output into the bottom panel.
 - Files: tree/read/write API on the host side of the bind mount, path-traversal safe;
   a watcher pushes changes (from the terminal or the agent) to the editor.
+- Change markers (VS Code dirty diff): `GET /api/sessions/:id/baseline?path=` returns the
+  file's content at session start, read from the problem's public `workspace/` with the file
+  API's path rules (`content: null` for new files, symlinks and ignored dirs; 409 while
+  sealed). The web fetches each baseline once per session, line-diffs it against the buffer
+  (`diff`, debounced 200 ms) and draws gutter + overview-ruler markers: green added, yellow
+  modified, red triangle for deleted lines. Independent of any git state in the container.
 - Search (VS Code style): the session activity bar switches the side bar between Explorer and
   Search (`Ctrl/Cmd+Shift+F`). `GET /api/sessions/:id/search?q=&regex=&caseSensitive=&wholeWord=`
   (flags `1`/`true`) returns matches grouped by file (`path`, 1-based `line`/`column`,
