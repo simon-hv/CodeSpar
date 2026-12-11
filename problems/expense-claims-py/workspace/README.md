@@ -1,44 +1,56 @@
-# expense-claims
+# Fernline — Claim Policy Engine
 
-Month-end processing of employee expense claims: rows exported by the expense app are parsed,
-converted to EUR with the FX rate of the expense date, checked against the travel policy, and
-turned into one reimbursement report per employee (sent to payroll).
+A slice of Fernline's claims pipeline. Given a batch of employee expense claim
+lines and a company's expense policy, it decides how much of each line is
+reimbursed through payroll and why.
 
-```
-pytest                 # tests
-python -m expenses     # process data/claims.json with data/fx_rates.json
-```
+## What it does
 
-Python 3.12+, standard library only (pytest for tests). The container is offline.
+1. **Conversion.** Each line is converted to the company currency with daily
+   ECB-style reference rates (`fx.py`). A rate is *units of foreign currency per
+   1 EUR*. Other pairs are cross-converted through EUR. If no rate was published
+   on the expense date (weekend or holiday), the latest earlier rate is used,
+   going back at most 5 days. Beyond that, `FxRateMissing` is raised.
+2. **Coverage.** Lines whose category is not covered by the policy are rejected
+   in full with `category_not_covered`.
+3. **Daily caps.** Caps apply per employee, per category, per local calendar
+   day of the receipt. Lines are allocated in chronological order (`spent_at`,
+   then `line_id`). A line that crosses the cap is partially reimbursed and
+   gets `daily_cap_exceeded`.
+4. **Results.** Each line gets a `LineResult` with `claimed`, `reimbursable` and
+   `rejected` amounts in company currency, rounded half-up to cents. Results
+   are returned in input order.
 
 ## Layout
 
-| Path | What |
-| --- | --- |
-| `expenses/models.py` | Employee, Expense, ReportLine, Report |
-| `expenses/parsing.py` | Raw row (dict) -> `Expense`, with readable errors |
-| `expenses/money.py` | Decimal helpers: parsing, rounding, conversion |
-| `expenses/rates.py` | FX provider interface, static provider, per-batch rate cache |
-| `expenses/policy.py` | Travel policy rules |
-| `expenses/report.py` | `process_claim` (one employee) and `process_batch` (month-end close) |
-| `expenses/__main__.py` | CLI |
-| `tests/` | pytest suite |
+```
+expense_policy/
+  models.py     ClaimLine, Policy, LineResult, money helpers, reason codes
+  fx.py         FxRateTable, FxRateMissing
+  engine.py     evaluate_claims()
+  store.py      JSON fixture loaders (load_policy, load_rates, load_claims)
+  __main__.py   CLI
+  data/         bundled policies, two weeks of FX rates, a sample claim batch
+tests/          pytest suite (fixtures in conftest.py)
+```
 
-## Conventions
+## Running
 
-- Money is `Decimal`. Amounts in EUR are rounded to the cent **half-up** (0.125 -> 0.13), to
-  match the accounting system.
-- FX: `rate` = EUR value of one unit of the currency on the expense date. The FX API is
-  billed per request: a batch must request each `(currency, day)` at most once.
-- A claim never raises on bad data: unreadable rows become `rejected` lines with a reason.
+```bash
+python -m expense_policy evaluate expense_policy/data/sample_claims.json --company acme-eu
+python -m expense_policy evaluate expense_policy/data/sample_claims.json --company brightwell-uk --json
+pytest
+```
 
-## Policy
+The code uses only the Python 3.13 standard library. Tests need `pytest`.
 
-Lines are evaluated in `(date, id)` order.
+## Data formats
 
-1. `alcohol` is never reimbursed (`rejected`).
-2. Any expense above 25.00 EUR needs a receipt (`rejected` otherwise).
-3. Meals: at most **60.00 EUR per employee per day, all meals of that day combined**. Each meal
-   gets what is left of that day's allowance (`capped` when it gets less than claimed, possibly
-   0). Rejected meals don't use the allowance.
-4. Everything else is `approved` as claimed.
+Amounts are always JSON **strings** (`"42.50"`). Floats are refused.
+
+- Claim line: `line_id`, `employee_id`, `category`, `amount`, `currency`,
+  `spent_at`. `spent_at` is an ISO-8601 timestamp with the employee's local
+  offset, e.g. `2025-03-03T08:15:00+02:00`.
+- Policy: `company_id`, `currency`, `covered_categories` (list) and
+  `daily_caps` (category → amount in company currency).
+- Rates: `{"base": "EUR", "rates": {"YYYY-MM-DD": {"USD": "1.0479", ...}}}`.

@@ -1,0 +1,20 @@
+{
+  "batch_id": "claims-2025-w10",
+  "claims": [
+    {"line_id": "L-1001", "employee_id": "emp-anna", "category": "meals", "amount": "38.50", "currency": "EUR", "spent_at": "2025-02-28T19:45:00+02:00"},
+    {"line_id": "L-1002", "employee_id": "emp-anna", "category": "lodging", "amount": "1890.00", "currency": "SEK", "spent_at": "2025-03-02T22:10:00+02:00"},
+    {"line_id": "L-1003", "employee_id": "emp-anna", "category": "meals", "amount": "24.90", "currency": "EUR", "spent_at": "2025-03-03T08:15:00+02:00"},
+    {"line_id": "L-1004", "employee_id": "emp-anna", "category": "meals", "amount": "455.00", "currency": "SEK", "spent_at": "2025-03-03T20:30:00+02:00"},
+    {"line_id": "L-1005", "employee_id": "emp-anna", "category": "transport", "amount": "312.00", "currency": "SEK", "spent_at": "2025-03-04T07:05:00+02:00"},
+    {"line_id": "L-1006", "employee_id": "emp-anna", "category": "meals", "amount": "52.00", "currency": "EUR", "spent_at": "2025-03-04T13:00:00+02:00"},
+    {"line_id": "L-1007", "employee_id": "emp-anna", "category": "entertainment", "amount": "120.00", "currency": "EUR", "spent_at": "2025-03-05T21:40:00+02:00"},
+    {"line_id": "L-1008", "employee_id": "emp-anna", "category": "meals", "amount": "47.00", "currency": "EUR", "spent_at": "2025-03-06T19:20:00+02:00"},
+    {"line_id": "L-2001", "employee_id": "emp-lukas", "category": "lodging", "amount": "149.00", "currency": "GBP", "spent_at": "2025-03-03T23:30:00+01:00"},
+    {"line_id": "L-2002", "employee_id": "emp-lukas", "category": "meals", "amount": "41.20", "currency": "GBP", "spent_at": "2025-03-04T12:40:00+01:00"},
+    {"line_id": "L-2003", "employee_id": "emp-lukas", "category": "per_diem", "amount": "45.00", "currency": "EUR", "spent_at": "2025-03-04T18:00:00+01:00"},
+    {"line_id": "L-2004", "employee_id": "emp-lukas", "category": "meals", "amount": "68.00", "currency": "USD", "spent_at": "2025-03-05T19:55:00+01:00"},
+    {"line_id": "L-2005", "employee_id": "emp-lukas", "category": "transport", "amount": "86.40", "currency": "CHF", "spent_at": "2025-03-06T09:10:00+01:00"},
+    {"line_id": "L-2006", "employee_id": "emp-lukas", "category": "meals", "amount": "210.00", "currency": "PLN", "spent_at": "2025-03-07T20:15:00+01:00"},
+    {"line_id": "L-2007", "employee_id": "emp-lukas", "category": "meals", "amount": "33.00", "currency": "USD", "spent_at": "2025-03-08T11:30:00+01:00"}
+  ]
+}

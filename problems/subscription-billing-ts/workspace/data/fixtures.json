@@ -1,0 +1,67 @@
+{
+  "plans": [
+    { "id": "starter", "name": "Starter", "priceCents": 4999, "interval": "month", "currency": "USD" },
+    { "id": "growth", "name": "Growth", "priceCents": 14900, "interval": "month", "currency": "USD" },
+    { "id": "enterprise", "name": "Enterprise", "priceCents": 990000, "interval": "year", "currency": "USD" }
+  ],
+  "coupons": [
+    { "id": "LAUNCH15", "name": "Launch offer", "percentOff": 15, "duration": "once", "timesRedeemed": 1 },
+    { "id": "PARTNER20", "name": "Partner discount", "percentOff": 20, "duration": "forever", "timesRedeemed": 1 },
+    { "id": "WELCOME50", "name": "Welcome credit", "amountOffCents": 5000, "duration": "once", "timesRedeemed": 0 },
+    { "id": "HOLIDAY24", "name": "Holiday 2024", "percentOff": 25, "duration": "once", "expiresAt": "2025-01-01", "timesRedeemed": 37 },
+    { "id": "FOUNDERS30", "name": "Founders circle", "percentOff": 30, "duration": "forever", "maxRedemptions": 1, "timesRedeemed": 0 }
+  ],
+  "subscriptions": [
+    {
+      "id": "sub_acme_starter",
+      "customerId": "cus_acme",
+      "planId": "starter",
+      "anchorDate": "2025-01-31",
+      "currentPeriod": { "start": "2025-01-31", "end": "2025-02-28" },
+      "status": "active"
+    },
+    {
+      "id": "sub_globex_growth",
+      "customerId": "cus_globex",
+      "planId": "growth",
+      "anchorDate": "2025-01-15",
+      "currentPeriod": { "start": "2025-02-15", "end": "2025-03-15" },
+      "status": "active",
+      "addOns": [{ "code": "extra_seat", "description": "Additional seat", "unitPriceCents": 1200, "quantity": 3 }],
+      "discount": { "couponId": "PARTNER20", "redeemedOn": "2025-01-15" }
+    },
+    {
+      "id": "sub_initech_enterprise",
+      "customerId": "cus_initech",
+      "planId": "enterprise",
+      "anchorDate": "2024-03-01",
+      "currentPeriod": { "start": "2025-03-01", "end": "2026-03-01" },
+      "status": "active"
+    },
+    {
+      "id": "sub_umbrella_starter",
+      "customerId": "cus_umbrella",
+      "planId": "starter",
+      "anchorDate": "2025-02-10",
+      "currentPeriod": { "start": "2025-02-10", "end": "2025-03-10" },
+      "status": "active",
+      "discount": { "couponId": "LAUNCH15", "redeemedOn": "2025-02-10" }
+    },
+    {
+      "id": "sub_hooli_growth",
+      "customerId": "cus_hooli",
+      "planId": "growth",
+      "anchorDate": "2024-11-20",
+      "currentPeriod": { "start": "2025-02-20", "end": "2025-03-20" },
+      "status": "past_due"
+    },
+    {
+      "id": "sub_stark_starter",
+      "customerId": "cus_stark",
+      "planId": "starter",
+      "anchorDate": "2024-08-05",
+      "currentPeriod": { "start": "2025-01-05", "end": "2025-02-05" },
+      "status": "canceled"
+    }
+  ]
+}
