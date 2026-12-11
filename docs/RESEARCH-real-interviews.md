@@ -188,6 +188,13 @@ Seeds (public files): `subscription-billing-ts` ≈ 25 code files, ~1,300 non-co
 already close to the real style (joined the team, support-ticket symptoms, "use the AI assistant as you
 would at work", constraints, "leave tests behind").
 
+Size measured with the new counting (source + test files / non-blank source + test LOC / all files),
+2026-12-11: seeds `expense-claims-py` 11 / 517 / 19 (inside senior/45, one file over mid/45) and
+`subscription-billing-ts` 27 / 1,146 / 33 (above every target, even senior/75–90's 18 files). Last
+problem generated with the fixed gate (senior, 50 min): 16 / 647 / 24 (files over senior/45's 8–12).
+First generations with the scaled target (60 min): mid TypeScript 8 / 636 / 14 (target 8–12,
+450–800) and senior Python 10 / 644 / 18 (target 10–15, 600–1,000), both valid in round 1.
+
 | Dimension | Real rounds | Ours | Gap |
 |---|---|---|---|
 | Structure | 3–5 **ordered stages**, later ones optional/stretch; sometimes a mid-session change request | "Fix all bugs" + "one feature", all at once | **Major**: no stages, no stretch, no change request |
