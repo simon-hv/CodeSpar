@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ProblemManifest } from '@mock-coding/shared';
+import { ProblemManifest } from '@codespar/shared';
 import { detectTopic } from './topic';
 
 const manifest = ProblemManifest.parse({

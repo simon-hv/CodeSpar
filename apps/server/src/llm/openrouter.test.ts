@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentServerMessage } from '@mock-coding/shared';
+import type { AgentServerMessage } from '@codespar/shared';
 import { createOpenRouterAgentProvider } from '../agent/openrouter.js';
 import { ApprovalHub, type ToolHost } from '../agent/tools.js';
 import { createCoachOpenRouterProvider } from '../coach/openrouter.js';
@@ -119,6 +119,11 @@ describe('chatCompletion', () => {
     const [call] = calls;
     expect(call?.url).toBe('https://openrouter.ai/api/v1/chat/completions');
     expect((call?.init.headers as Record<string, string>).authorization).toBe(`Bearer ${KEY}`);
+    // App attribution points at the project, never at the user's own deployment.
+    expect(call?.init.headers).toMatchObject({
+      'HTTP-Referer': 'https://github.com/simon-hv/CodeSpar',
+      'X-Title': 'CodeSpar',
+    });
     expect(call?.body).toMatchObject({
       model: 'vendor/model',
       stream: true,
@@ -177,7 +182,7 @@ const fakeBackend: ContainerBackend = {
 describe('OpenRouter agent provider', () => {
   let tmp: string;
   beforeAll(async () => {
-    tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-or-'));
+    tmp = await mkdtemp(path.join(tmpdir(), 'codespar-or-'));
     await writeFile(path.join(tmp, 'notes.txt'), 'hello from the workspace\n');
   });
   afterAll(async () => {

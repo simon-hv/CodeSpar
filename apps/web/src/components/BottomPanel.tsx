@@ -1,4 +1,4 @@
-import type { RunCommandName } from '@mock-coding/shared';
+import type { RunCommandName } from '@codespar/shared';
 import type { ReactNode } from 'react';
 import { BOTTOM_TABS, type BottomTab } from './bottomTabs';
 

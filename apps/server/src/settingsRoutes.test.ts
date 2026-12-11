@@ -8,7 +8,7 @@ import {
   SettingsStatus,
   SettingsTestResult,
   SettingsView,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { buildApp } from './app.js';
 import { prepareGeneration } from './generator/setup.js';
 import { clearProviderModelsCache, type SubscriptionModelLister } from './llm/anthropicModels.js';
@@ -38,7 +38,7 @@ const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => 
 }) as typeof fetch;
 
 beforeAll(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-settings-routes-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-settings-routes-'));
   dataDir = path.join(tmp, 'data');
   app = await buildApp(
     {},

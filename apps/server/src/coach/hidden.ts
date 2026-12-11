@@ -1,4 +1,4 @@
-import type { ProblemBug, ProblemManifest } from '@mock-coding/shared';
+import type { ProblemBug, ProblemManifest } from '@codespar/shared';
 
 /** Hidden text the coach must never echo back to the candidate. */
 export interface ForbiddenCoachText {

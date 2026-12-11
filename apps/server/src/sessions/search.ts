@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises';
-import type { SearchFileResult, SearchMatch, SearchResponse } from '@mock-coding/shared';
+import type { SearchFileResult, SearchMatch, SearchResponse } from '@codespar/shared';
 import { readWorkspaceFile, walkWorkspaceFiles } from './paths.js';
 
 /**

@@ -24,8 +24,8 @@ describe('isPublicAddress', () => {
     '10.1.2.3',
     '172.16.0.1',
     '172.31.255.255',
-    '192.168.1.23', // the Pi itself
-    '100.124.102.44', // its Tailscale address (CGNAT range)
+    '192.168.0.10', // a LAN host (the server may run on a LAN)
+    '100.100.1.2', // CGNAT range (e.g. a Tailscale address)
     '169.254.169.254', // cloud metadata
     '0.0.0.0',
     '224.0.0.1',
@@ -67,7 +67,7 @@ describe('isPublicAddress', () => {
 describe('resolvePublic', () => {
   const resolver = fakeResolver({
     'example.com': ['93.184.215.14', '2606:2800:21f:cb07:6820:80da:af6b:8b2c'],
-    'rebind.example': ['93.184.215.14', '192.168.1.23'],
+    'rebind.example': ['93.184.215.14', '192.168.0.10'],
     'lan.example': ['10.0.0.5'],
     'v6lan.example': ['fd00::5'],
     'mapped.example': ['::ffff:127.0.0.1'],

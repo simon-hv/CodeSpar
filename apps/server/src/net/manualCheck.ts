@@ -1,5 +1,5 @@
 /**
- * Manual check against real URLs (network): `pnpm --filter @mock-coding/server exec tsx
+ * Manual check against real URLs (network): `pnpm --filter @codespar/server exec tsx
  * src/net/manualCheck.ts <url>...`. Prints transport, status, extracted offer length.
  */
 import { loadOffer } from '../generator/offer.js';

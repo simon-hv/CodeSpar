@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { GenerateEvent, ProblemManifest } from '@mock-coding/shared';
+import { GenerateEvent, ProblemManifest } from '@codespar/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { ValidationReport } from '../problems/validate.js';
@@ -111,19 +111,19 @@ describe('offer fetching', () => {
   });
 
   it('rewrites LinkedIn job URLs to the public guest endpoint', () => {
-    const guest = 'https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4416173135';
+    const guest = 'https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/1234567890';
     expect(
-      offerFetchUrl('https://www.linkedin.com/jobs/view/software-engineer-at-aircall-4416173135/'),
+      offerFetchUrl('https://www.linkedin.com/jobs/view/software-engineer-at-acmepay-1234567890/'),
     ).toBe(guest);
-    expect(offerFetchUrl('https://fr.linkedin.com/jobs/view/4416173135')).toBe(guest);
-    expect(offerFetchUrl('https://www.linkedin.com/jobs/search/?currentJobId=4416173135')).toBe(
+    expect(offerFetchUrl('https://fr.linkedin.com/jobs/view/1234567890')).toBe(guest);
+    expect(offerFetchUrl('https://www.linkedin.com/jobs/search/?currentJobId=1234567890')).toBe(
       guest,
     );
-    expect(offerFetchUrl('https://www.linkedin.com/company/aircall')).toBe(
-      'https://www.linkedin.com/company/aircall',
+    expect(offerFetchUrl('https://www.linkedin.com/company/acmepay')).toBe(
+      'https://www.linkedin.com/company/acmepay',
     );
-    expect(offerFetchUrl('https://evil.example/jobs/view/4416173135')).toBe(
-      'https://evil.example/jobs/view/4416173135',
+    expect(offerFetchUrl('https://evil.example/jobs/view/1234567890')).toBe(
+      'https://evil.example/jobs/view/1234567890',
     );
   });
 
@@ -140,8 +140,8 @@ describe('offer fetching', () => {
   });
 
   it('refuses private offer URLs', async () => {
-    await expect(loadOffer({ url: 'http://192.168.1.23:31412/api/problems' })).rejects.toThrow(
-      /refusing to fetch 192\.168\.1\.23/,
+    await expect(loadOffer({ url: 'http://192.168.0.10:31412/api/problems' })).rejects.toThrow(
+      /refusing to fetch 192\.168\.0\.10/,
     );
   });
 

@@ -1,5 +1,5 @@
 {
-  "name": "mock-coding",
+  "name": "codespar",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@9.15.2",
@@ -7,13 +7,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "concurrently -k -n server,web -c blue,magenta \"pnpm --filter @mock-coding/server dev\" \"pnpm --filter @mock-coding/web dev\"",
+    "dev": "concurrently -k -n server,web -c blue,magenta \"pnpm --filter @codespar/server dev\" \"pnpm --filter @codespar/web dev\"",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "test": "vitest run",
     "test:docker": "DOCKER_TESTS=1 vitest run --project server docker",
-    "validate": "pnpm --silent --filter @mock-coding/server validate",
-    "generate": "pnpm --silent --filter @mock-coding/server generate",
+    "validate": "pnpm --silent --filter @codespar/server validate",
+    "generate": "pnpm --silent --filter @codespar/server generate",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

@@ -1,4 +1,4 @@
-import type { LlmProviderKind, Settings } from '@mock-coding/shared';
+import type { LlmProviderKind, Settings } from '@codespar/shared';
 import { subscriptionModel } from '../agent/provider.js';
 import { resolveModel } from '../settings.js';
 import type { LlmUsage } from '../llm/usage.js';

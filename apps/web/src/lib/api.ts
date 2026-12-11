@@ -24,7 +24,7 @@ import {
   SessionResponse,
   type ClientEventBody,
   type RunCommandName,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { readNdjson } from './ndjson';
 
 export class ApiError extends Error {

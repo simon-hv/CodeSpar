@@ -1,6 +1,6 @@
-// Bundle Monaco locally instead of loading it from a CDN (the app must work offline on the
-// tailnet). Each language service needs its own worker, otherwise its requests hit the base
-// editor worker and throw "Missing requestHandler".
+// Bundle Monaco locally instead of loading it from a CDN (the app must work offline, e.g.
+// on a private network). Each language service needs its own worker, otherwise its requests
+// hit the base editor worker and throw "Missing requestHandler".
 import { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';

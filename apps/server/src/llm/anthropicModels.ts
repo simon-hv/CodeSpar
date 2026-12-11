@@ -8,7 +8,7 @@ import type {
   ProviderModel,
   ProviderModelsResponse,
   Settings,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { DEFAULT_ANTHROPIC_MODEL, redactKeys } from '../settings.js';
 
 /**
@@ -57,7 +57,7 @@ export interface ListModelsOptions {
 
 /** Asks the `claude` CLI (through the Agent SDK) which models the login can use. */
 export const sdkSubscriptionModels: SubscriptionModelLister = async () => {
-  const cwd = path.join(tmpdir(), 'mock-coding-llm');
+  const cwd = path.join(tmpdir(), 'codespar-llm');
   await mkdir(cwd, { recursive: true });
   const env = { ...process.env };
   // Never let an ambient API key replace the subscription login.

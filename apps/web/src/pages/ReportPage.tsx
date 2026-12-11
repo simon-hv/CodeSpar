@@ -1,4 +1,4 @@
-import type { DebriefReport, PublicBugFinding, PublicDebriefReport } from '@mock-coding/shared';
+import type { DebriefReport, PublicBugFinding, PublicDebriefReport } from '@codespar/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { TopBar } from '../components/TopBar';

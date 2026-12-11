@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { SessionInfo, SessionListResponse, PublicProblem } from '@mock-coding/shared';
+import type { SessionInfo, SessionListResponse, PublicProblem } from '@codespar/shared';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HistoryPage } from './HistoryPage';

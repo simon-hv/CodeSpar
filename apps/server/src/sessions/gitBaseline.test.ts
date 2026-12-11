@@ -16,7 +16,7 @@ const hasGit = spawnSync('git', ['--version']).status === 0;
 
 let tmp: string;
 beforeEach(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-git-baseline-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-git-baseline-'));
 });
 afterEach(async () => {
   await rm(tmp, { recursive: true, force: true });

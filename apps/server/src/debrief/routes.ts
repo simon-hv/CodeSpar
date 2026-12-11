@@ -1,4 +1,4 @@
-import { DebriefReport, PublicDebriefReport, ReportQuery } from '@mock-coding/shared';
+import { DebriefReport, PublicDebriefReport, ReportQuery } from '@codespar/shared';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { allowedOriginHosts, isAllowedOrigin } from '../sessions/origin.js';
 import type { DebriefService } from './service.js';

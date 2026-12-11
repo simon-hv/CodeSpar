@@ -1,4 +1,4 @@
-import { DebriefReport, ProblemManifest, PublicDebriefReport } from '@mock-coding/shared';
+import { DebriefReport, ProblemManifest, PublicDebriefReport } from '@codespar/shared';
 import { describe, expect, it } from 'vitest';
 import { hiddenLiterals, publicReport, screenPublicText } from './build.js';
 

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { Calibration } from '@mock-coding/shared';
+import type { Calibration } from '@codespar/shared';
 import { designIssues, type ProblemDesign } from './design.js';
 import type { FileMap } from './fileBlocks.js';
 

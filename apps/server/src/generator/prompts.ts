@@ -1,4 +1,4 @@
-import type { CompanyProfile, Difficulty } from '@mock-coding/shared';
+import type { CompanyProfile, Difficulty } from '@codespar/shared';
 import { FILES_RANGE, LOC_RANGE } from './calibration.js';
 import { BUG_KINDS, type OfferAnalysis, type ProblemDesign } from './design.js';
 import type { LanguageTemplate } from './templates.js';

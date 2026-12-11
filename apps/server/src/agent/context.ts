@@ -1,4 +1,4 @@
-import type { AgentPanelMode, OpenFileContext } from '@mock-coding/shared';
+import type { AgentPanelMode, OpenFileContext } from '@codespar/shared';
 
 /**
  * The agent's context (SPEC §6): the public brief + the currently open file, plus the candidate's
@@ -27,7 +27,7 @@ const AGENT_MODE =
 
 export function buildSystemPrompt({ brief, mode }: BuildSystemInput): string {
   return [
-    "You are the candidate's coding assistant inside mock-coding, an AI-assisted live-coding interview.",
+    "You are the candidate's coding assistant inside CodeSpar, an AI-assisted live-coding interview.",
     'You are not the interviewer and you do not know the hidden grading data; you only know what the candidate can see.',
     '',
     `MODE: ${mode === 'edit' ? 'Agent' : 'Ask'}. ${mode === 'edit' ? AGENT_MODE : ASK_MODE}`,
@@ -43,7 +43,7 @@ export function buildSystemPrompt({ brief, mode }: BuildSystemInput): string {
           '- run_command: ask to run a shell command in the container; the candidate must approve it.',
         ]
       : []),
-    'The workspace (/workspace) is a git repo with one `baseline` commit of the starting code: `git diff` shows every change since the start (yours and the candidate\'s); `.git` is not reachable through the file tools.',
+    "The workspace (/workspace) is a git repo with one `baseline` commit of the starting code: `git diff` shows every change since the start (yours and the candidate's); `.git` is not reachable through the file tools.",
     '',
     'Rules:',
     '- Ground every claim in the brief, the open file or a tool result. Do not invent APIs or file contents.',
