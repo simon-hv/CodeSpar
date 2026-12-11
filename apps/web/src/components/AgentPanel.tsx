@@ -417,7 +417,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
                   return (
                     <div
                       key={item.id}
-                      className="ml-6 rounded bg-ide-accent px-2 py-1.5 text-xs text-white whitespace-pre-wrap"
+                      className="ml-6 rounded bg-ide-accent px-2 py-1.5 text-xs text-white whitespace-pre-wrap [overflow-wrap:anywhere]"
                     >
                       {item.mode && (
                         <span className="mr-1.5 rounded bg-black/25 px-1 py-px align-middle text-[9px] font-semibold uppercase tracking-wider">
@@ -431,7 +431,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
                   return (
                     <div
                       key={item.id}
-                      className="markdown rounded bg-ide-bg px-2 py-1.5 text-[13px] leading-relaxed"
+                      className="markdown min-w-0 rounded bg-ide-bg px-2 py-1.5 text-[13px] leading-relaxed"
                     >
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>{item.text}</ReactMarkdown>
                     </div>
@@ -452,7 +452,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
                     <div
                       key={item.id}
                       role="alert"
-                      className="rounded border border-red-800 bg-red-950/40 px-2 py-1.5 text-xs text-red-300 whitespace-pre-wrap"
+                      className="rounded border border-red-800 bg-red-950/40 px-2 py-1.5 text-xs text-red-300 whitespace-pre-wrap [overflow-wrap:anywhere]"
                     >
                       {item.text}
                     </div>

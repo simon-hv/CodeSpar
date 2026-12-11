@@ -14,7 +14,7 @@ import { SettingsDialog } from '../components/SettingsDialog';
 import { BottomPanel, type RunState } from '../components/BottomPanel';
 import { BriefView } from '../components/BriefView';
 import { CoachView } from '../components/CoachView';
-import type { BottomTab } from '../components/bottomTabs';
+import { DEFAULT_BOTTOM_TAB, type BottomTab } from '../components/bottomTabs';
 import { dialogButton } from '../components/buttonStyles';
 import { Dialog } from '../components/Dialog';
 import { EditorPane, type EditorLocation, type EditorReveal } from '../components/EditorPane';
@@ -305,7 +305,7 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
   useSessionSocket(sessionId, live, onSocketMessage);
 
   // ---------------------------------------------------------------- bottom panel
-  const [bottomTab, setBottomTab] = useState<BottomTab>('Terminal');
+  const [bottomTab, setBottomTab] = useState<BottomTab>(DEFAULT_BOTTOM_TAB);
   // The dialog loads the settings itself: every opener only toggles it.
   const [settingsOpen, setSettingsOpen] = useState(false);
   const openSettings = useCallback(() => setSettingsOpen(true), []);
@@ -316,6 +316,13 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
     },
     [live, sessionId],
   );
+  // The page opens on the brief: log it once, like an explicit click on the tab.
+  const initialBriefLogged = useRef(false);
+  useEffect(() => {
+    if (DEFAULT_BOTTOM_TAB !== 'Brief' || !live || initialBriefLogged.current) return;
+    initialBriefLogged.current = true;
+    api.logEvent(sessionId, { type: 'brief_opened' });
+  }, [live, sessionId]);
 
   const output = useRef<OutputHandle>(null);
   const runAbort = useRef<AbortController | null>(null);
