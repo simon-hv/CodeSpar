@@ -436,9 +436,9 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   origins are reduced to the hostname; wildcards are ignored) is read by both the Vite dev server
   (`server.allowedHosts`, DNS-rebinding guard) and the API's Origin check
   (`apps/server/src/sessions/origin.ts`, cross-site WebSocket hijacking guard on the session,
-  agent, coach, debrief and settings HTTP/WS routes). Loopback (`localhost`, `127.0.0.1`, `[::1]`) is always allowed; matching is exact on
-  the hostname. Requests without an Origin header (CLI tools) are allowed. Parser:
-  `packages/shared/src/allowedHosts.ts`.
+  agent, coach, debrief and settings HTTP/WS routes). Loopback (`localhost`, `127.0.0.1`,
+  `[::1]`) is always allowed; matching is exact on the hostname. Requests without an Origin
+  header (CLI tools) are allowed. Parser: `packages/shared/src/allowedHosts.ts`.
 - Never read or print dotenv files (agent hook blocks it). Settings live in `data/settings.json`
   (mode 600, atomic writes); API keys never leave the server except in the provider's
   auth header (no echo in responses, logs or error messages). The settings API has the same
