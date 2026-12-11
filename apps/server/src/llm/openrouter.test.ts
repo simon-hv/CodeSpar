@@ -119,6 +119,11 @@ describe('chatCompletion', () => {
     const [call] = calls;
     expect(call?.url).toBe('https://openrouter.ai/api/v1/chat/completions');
     expect((call?.init.headers as Record<string, string>).authorization).toBe(`Bearer ${KEY}`);
+    // App attribution points at the project, never at the user's own deployment.
+    expect(call?.init.headers).toMatchObject({
+      'HTTP-Referer': 'https://github.com/simon-hv/CodeSpar',
+      'X-Title': 'CodeSpar',
+    });
     expect(call?.body).toMatchObject({
       model: 'vendor/model',
       stream: true,

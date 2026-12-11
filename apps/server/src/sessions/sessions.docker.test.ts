@@ -114,7 +114,7 @@ describe.skipIf(!enabled)('session runner (docker)', () => {
     expect(info.Config.User).not.toMatch(/^(0|root)(:|$)/);
     expect(info.HostConfig.NetworkMode).toBe('none');
     // Requested in every case; enforced only where the kernel has the memory cgroup (not on the
-    // Pi's default cmdline, where Docker drops it and reports MemoryLimit=false).
+    // default Raspberry Pi OS cmdline, where Docker drops it and reports MemoryLimit=false).
     if ((await unsupportedLimits()).includes('memory')) expect(info.HostConfig.Memory).toBe(0);
     else expect(info.HostConfig.Memory).toBe(LIMITS.memoryBytes);
     expect(info.HostConfig.NanoCpus).toBeGreaterThan(0);

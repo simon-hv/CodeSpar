@@ -1,3 +1,4 @@
+export * from './allowedHosts.js';
 export * from './axes.js';
 export * from './agent.js';
 export * from './coach.js';

@@ -56,7 +56,8 @@ function inputsOf(req: GenerateRequest): GenerateJobInputs {
 }
 
 /**
- * Server-side generation jobs (one at a time: the Pi builds Docker images and runs tests).
+ * Server-side generation jobs (one at a time: each job builds Docker images and runs tests,
+ * which is heavy on small hosts).
  * Events are validated against the strict `GenerateEvent` schema before they are stored or
  * streamed, so nothing but spoiler-free progress can reach the browser. Jobs live in memory:
  * a server restart forgets them (the page reports the job as gone).

@@ -14,7 +14,7 @@ try {
   if (missing.length) {
     app.log.warn(
       { missing },
-      'Docker cannot enforce some session container limits on this host (Raspberry Pi: add `cgroup_enable=memory` to cmdline.txt)',
+      'Docker cannot enforce some session container limits on this host (on Raspberry Pi OS, add `cgroup_enable=memory` to /boot/firmware/cmdline.txt and reboot)',
     );
   }
 } catch (err) {

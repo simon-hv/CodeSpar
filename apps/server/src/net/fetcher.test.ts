@@ -170,8 +170,8 @@ describe('fetchPage (mocked transports)', () => {
       'http://127.0.0.1:31412/api/problems',
       'http://localhost/',
       'http://[::1]/',
-      'http://192.168.1.23/',
-      'http://100.124.102.44/',
+      'http://192.168.0.10/',
+      'http://100.100.1.2/',
       'http://169.254.169.254/latest/meta-data/',
       'http://[::ffff:127.0.0.1]/',
       'http://2130706433/', // 127.0.0.1 as an integer (WHATWG normalises it)

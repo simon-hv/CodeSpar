@@ -5,3 +5,21 @@ dist/
 *.log
 .DS_Store
 .env*
+
+# Secrets and local settings (settings live in data/settings.json, already ignored)
+*.pem
+*.key
+settings.local.json
+
+# Logs and editor/OS junk
+npm-debug.log*
+pnpm-debug.log*
+Thumbs.db
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Personal agent setup (not part of the project)
+.hermes.md
+.worktreeinclude

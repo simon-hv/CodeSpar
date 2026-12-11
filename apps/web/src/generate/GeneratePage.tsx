@@ -668,7 +668,7 @@ function ProgressView({
   );
 }
 
-/** Readable source label: `qonto.com/en/blog` (search pages: `web search`). */
+/** Readable source label: `example.com/en/blog` (search pages: `web search`). */
 function sourceLabel(raw: string): string {
   try {
     const u = new URL(raw);

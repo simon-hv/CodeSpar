@@ -66,6 +66,9 @@ export class OpenRouterError extends Error {
   }
 }
 
+export const OPENROUTER_APP_URL = 'https://github.com/simon-hv/CodeSpar';
+export const OPENROUTER_APP_TITLE = 'CodeSpar';
+
 export function redactSecret(text: string, secret: string): string {
   return secret ? text.split(secret).join('[redacted]') : text;
 }
@@ -74,9 +77,9 @@ function headers(apiKey: string): Record<string, string> {
   return {
     'content-type': 'application/json',
     authorization: `Bearer ${apiKey}`,
-    // OpenRouter app attribution (optional headers).
-    'HTTP-Referer': 'https://mock-coding.lab.simon-hv.dev',
-    'X-Title': 'CodeSpar',
+    // OpenRouter app attribution (optional headers): the project, not the user's deployment.
+    'HTTP-Referer': OPENROUTER_APP_URL,
+    'X-Title': OPENROUTER_APP_TITLE,
   };
 }
 
