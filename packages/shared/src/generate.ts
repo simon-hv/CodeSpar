@@ -103,7 +103,7 @@ export const Calibration = z.strictObject({
   filesInRange: z.boolean(),
   locInRange: z.boolean(),
   totalFilesOk: z.boolean(),
-  /** 2–4 bugs of at least 2 different kinds (count deliberately not exposed). */
+  /** 1–2 bugs, of different kinds when there are 2 (count deliberately not exposed). */
   bugsOk: z.boolean(),
   featureOk: z.boolean(),
 });

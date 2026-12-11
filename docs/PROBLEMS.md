@@ -51,6 +51,8 @@ stay server-side. Tested in `apps/server/src/problems/routes.test.ts` (canary st
 2. Image builds (or is cached).
 3. Pristine copy of the workspace: `commands.test` exits non-zero with a code < 126 and, when
    the summary is parseable (vitest/jest/pytest), at least one failed test.
+   Then `commands.run` (if set) on the same pristine copy: it must exit 0 (CLI demo on the
+   bundled data) or still be running after 20 s (a server). A usage error or crash fails.
 4. `hidden/solution.patch` applies cleanly (`git apply`, outside any repo).
 5. Solved copy: `commands.test` exits 0.
 6. Hidden tests copied in: `grading.command` exits 0 and runs more tests than step 5.
@@ -62,7 +64,11 @@ manifest (`none` by default), 1 GB / 2 CPUs / 512 pids, `--cap-drop ALL`,
 
 ## Writing a problem
 
-- 2–4 bugs of different kinds + one feature, 45–60 min with an agent, ≈ 500–1500 LOC.
+- 1–2 bugs of different kinds + one feature, 45–60 min with an agent, size per SPEC §8
+  (e.g. mid/60 min ≈ 450–800 LOC).
+- `commands.run` works without arguments (demo on bundled data, or a server).
+- Node problems ship a `package-lock.json` and install with `npm ci` (reproducible images).
+- Use a fictional company name, never the real company of the offer or a competitor.
 - The brief describes symptoms (failing tests, support tickets), never causes or locations.
 - Hidden tests go through stable public entry points named in the brief (HTTP API, public
   functions) and accept any reasonable fix; bring their own helpers rather than importing

@@ -1,5 +1,5 @@
 import type { CompanyProfile, Difficulty, SizeTarget } from '@codespar/shared';
-import { describeTarget } from './calibration.js';
+import { bugTarget, describeTarget } from './calibration.js';
 import { BUG_KINDS, type OfferAnalysis, type ProblemDesign } from './design.js';
 import type { LanguageTemplate } from './templates.js';
 
@@ -150,6 +150,8 @@ export function designPrompt(
 ): string {
   const difficulty =
     prefs.difficulty ?? (/senior|staff|lead/i.test(analysis.seniority) ? 'medium' : 'easy');
+  const duration = prefs.durationMinutes ?? 50;
+  const bugs = bugTarget(duration);
   const profile = company
     ? `
 <company_profile>  (from the company's website and public sources)
@@ -157,28 +159,40 @@ ${JSON.stringify({ ...company, sources: undefined }, null, 2)}
 </company_profile>
 
 The mini-domain must mirror this company's real business: model its real entities, workflows
-and business rules (the vocabulary a new hire would meet in week one), at a small scale. Keep a
-fictional company name in the code and docs.
+and business rules (the vocabulary a new hire would meet in week one), at a small scale.
 `
     : '';
+  const bugRule =
+    bugs === 1
+      ? `- Exactly 1 bug (real AI-assisted rounds plant one warm-up bug), of a kind among:
+  ${BUG_KINDS.join(', ')}. A visible test fails because of it (caught_by_visible_test: true).`
+      : `- Exactly 2 bugs (real AI-assisted rounds never plant more), of DIFFERENT kinds among:
+  ${BUG_KINDS.join(', ')}. One makes a visible test fail; the other is only caught by hidden
+  tests and is described as a user-facing symptom (support ticket) in the brief.`;
   return `Design a live-coding exercise for this job offer.
 
 <offer_analysis>
 ${JSON.stringify(analysis, null, 2)}
 </offer_analysis>
 ${profile}
-Domain: ${analysis.chosen_domain.name}. Language: ${t.language}. Difficulty: ${difficulty}.
-Time budget: ${prefs.durationMinutes ?? 50} minutes with an AI agent.
+Domain: ${analysis.chosen_domain.name}. Language: ${t.language}. Difficulty: ${difficulty}
+(difficulty sets how subtle the bug is and how open the feature is, never the number of bugs).
+Time budget: ${duration} minutes with an AI agent.
 
 Runtime conventions:
 ${t.conventions('<package_name>')}
 
 Requirements:
-- 2 to 4 bugs (pick ${difficulty === 'hard' ? '4' : difficulty === 'easy' ? '2' : '3'}), EACH of a different kind among:
-  ${BUG_KINDS.join(', ')}. At least one bug makes a visible test fail; at least one is only
-  caught by hidden tests but is described as a user-facing symptom (support ticket) in the brief.
+${bugRule}
+- Each bug's "symptom" is what the STARTING code (with the bug) actually does, derived from its
+  "mechanism": same direction (too high / too low, earlier / later, dropped / duplicated) and,
+  when it gives an example, numbers you computed from the mechanism, not guessed.
 - Exactly one feature, small but real (≈ 15–25 min of work), with precise acceptance criteria
   that hidden tests can check through public entry points.
+- Fictional names: invent a company name and product name for the code, README and brief. Never
+  use the name of the company in the offer (${analysis.company}), nor any other real company,
+  product or competitor; "company_context" names the sector only (e.g. "Fintech, B2B
+  payments"), never "X-like".
 ${layoutRules(t, target)}
 - "files" lists every file you will write (source, tests, README, data), not the fixed config.
 - Tests only use stable public entry points (exported functions/classes or HTTP routes), so any
@@ -188,7 +202,8 @@ Return ONE JSON object:
 {
   "slug": "kebab-case-id-ending-with-${t.language === 'typescript' ? 'ts' : 'py'}",
   "title": "Short product-like title",
-  "company_context": "one line, e.g. 'Fintech, B2B payments'",
+  "company_name": "fictional company name used in the README and brief",
+  "company_context": "sector only, one line, e.g. 'Fintech, B2B payments'",
   "summary": "what the codebase does (5-8 sentences)",
   "package_name": "python package dir (snake_case); use 'app' for typescript",
   "files": [{"path": "src/...", "purpose": "..."}],          // every file you will write
@@ -227,7 +242,12 @@ Rules:
   by hidden tests) and do not test the hidden-only bugs.
 - All tests must pass on this code. Deterministic, offline, fast (< 10 s total).
 - A README.md for engineers (what the service does, layout, how to run tests). It must not
-  mention bugs or the feature to add.
+  mention bugs or the feature to add. Use the fictional company/product name of the design,
+  never a real company name.
+- Run command: \`${t.commands(d.package_name).run ?? '(none)'}\` must work on this code WITHOUT
+  arguments: run a short demo on the bundled sample data and exit 0, or start the server and
+  keep running (see the runtime conventions). Validation runs it on the starting workspace too,
+  so the demo must not crash because of a bug.
 
 ${FILE_FORMAT}`;
 }
@@ -272,6 +292,8 @@ export function workspacePrompt(d: ProblemDesign, t: LanguageTemplate, reference
    build it. Keep the rest of the code compiling/importable${t.language === 'typescript' ? '' : ''}; it is fine to leave a natural
    extension point. Feature-only files may be deleted with:  <<<DELETE path>>>
 3. Do NOT touch the visible tests, the README or files unrelated to bugs/feature.
+4. The run command \`${t.commands(d.package_name).run ?? '(none)'}\` (no arguments) must still exit 0 or keep
+   running as a server on the starting workspace: wrong output is fine, a crash is not.
 
 ${designBlock(d)}
 
@@ -291,10 +313,12 @@ export function docsPrompt(
   workspaceTree: string,
   prefs: Prefs,
   feedback?: string,
+  startingCode?: string,
 ): string {
   const duration = prefs.durationMinutes ?? 50;
   const test = t.commands(d.package_name).test;
   const taskCount = d.bugs.length + 1;
+  const company = d.company_name ? `"${d.company_name}" (fictional)` : 'a fictional company';
   return `Write the candidate brief and the interviewer notes for this exercise.
 
 ${designBlock(d)}
@@ -302,7 +326,16 @@ ${designBlock(d)}
 <workspace_files>
 ${workspaceTree}
 </workspace_files>
-
+${
+  startingCode
+    ? `
+<starting_code>  (the files of the STARTING workspace that differ from the correct code: the
+bugs are in here, the feature is missing)
+${startingCode}
+</starting_code>
+`
+    : ''
+}
 Test command: ${test}. Duration: ${duration} minutes. AI assistant mode: edit (it can read files,
 search, propose edits the candidate accepts or rejects, and run commands the candidate approves).
 
@@ -314,8 +347,9 @@ search, propose edits the candidate accepts or rejects, and run commands the can
 # <Product-like title>
 
 ## Context
-<2–4 sentences: you just joined <team> at a company in the spirit of "${d.company_context}"
-(fictional name), what the service does and for whom.>
+<2–4 sentences: you just joined <team> at ${company} (${d.company_context}), what the service
+does and for whom.>
+
 **Time: ${duration} minutes.** You are not expected to finish everything: work through the tasks in
 order and stop cleanly.
 
@@ -379,6 +413,12 @@ also ask the Coach). Omit the section when nothing is open.>
      on purpose (only open questions may be "left open on purpose").
    - Everything the hidden tests check must be stated in the feature task; ambiguity is only
      allowed in "Open questions".
+   - Every ticket example must be reproducible on the starting workspace: compute the
+     "observed" value from <starting_code> (and the expected one from the correct behaviour),
+     and keep every direction right (too high vs too low, missing vs duplicated). If the
+     design's "symptom" disagrees with the starting code, the code wins.
+   - Use the fictional company name only: never the real company of the job offer, nor any
+     other real company or competitor.
 2. notes.md — interviewer notes (markdown): intent of the exercise, the expected order and
    timing of the tasks, each bug (cause, fix, traps, what good debugging looks like), the
    feature (what a good implementation looks like), for each open question the answer the
@@ -401,7 +441,9 @@ export function repairPrompt(
 Validation (in Docker) requires: (1) on the STARTING workspace the test command exits non-zero
 with at least one failing visible test; (2) on the REFERENCE code (= starting workspace + the
 reference solution) the visible tests pass; (3) the visible + hidden tests pass on the reference
-code (hidden tests copied to ${t.hiddenTestsDest}/).
+code (hidden tests copied to ${t.hiddenTestsDest}/); (4) the run command
+\`${t.commands(d.package_name).run ?? '(none)'}\` (no arguments) exits 0 or keeps running as a server on the
+STARTING workspace.
 
 ${designBlock(d)}
 

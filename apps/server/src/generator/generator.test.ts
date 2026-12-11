@@ -8,16 +8,32 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { ValidationReport } from '../problems/validate.js';
 import type { CompletionRequest } from '../llm/provider.js';
-import { BRIEF_SECTIONS, briefLeaks, briefStructureIssues } from './brief.js';
-import { calibrate, sizeTarget } from './calibration.js';
-import { designIssues, ProblemDesign } from './design.js';
+import { BRIEF_SECTIONS, briefLeaks, briefStructureIssues, normalizeBrief } from './brief.js';
+import { bugTarget, calibrate, sizeTarget } from './calibration.js';
+import {
+  companyNameTokens,
+  designIssues,
+  designNameIssues,
+  OfferAnalysis,
+  ProblemDesign,
+  realNamesIn,
+} from './design.js';
 import { extractJson, parseFileBlocks, safeRelPath } from './fileBlocks.js';
 import type { Transport } from '../net/fetcher.js';
 import { fetchOffer, htmlToText, loadOffer, offerFetchUrl, offerTextFromHtml } from './offer.js';
 import { buildSolutionPatch, generateProblem, type GenerateEventInput } from './pipeline.js';
-import { docsPrompt } from './prompts.js';
-import { TEMPLATES } from './templates.js';
-import { BRIEF, CANARY, DESIGN, FakeProvider, OFFER_TEXT } from './testFixtures.js';
+import { designPrompt, docsPrompt, referencePrompt } from './prompts.js';
+import { TEMPLATES, templatePaths } from './templates.js';
+import {
+  ANALYSIS,
+  BRIEF,
+  CANARY,
+  DESIGN,
+  FAKE_LOCKFILE,
+  FakeProvider,
+  fakeLockfile,
+  OFFER_TEXT,
+} from './testFixtures.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -166,14 +182,15 @@ describe('design calibration', () => {
     expect(designIssues(design)).toEqual([]);
   });
 
-  it('rejects same-kind bugs, too many bugs, no visible bug', () => {
+  it('rejects same-kind bugs, more than 2 bugs, no visible bug', () => {
     const same = { ...design, bugs: design.bugs.map((b) => ({ ...b, kind: 'logic' as const })) };
     expect(designIssues(same).join()).toMatch(/different kind/);
-    const five = {
+    const three = {
       ...design,
-      bugs: Array.from({ length: 5 }, (_, i) => ({ ...design.bugs[0]!, id: `b${i}` })),
+      bugs: [...design.bugs, { ...design.bugs[0]!, id: 'third', kind: 'state' as const }],
     };
-    expect(designIssues(five).join()).toMatch(/2–4 bugs/);
+    expect(designIssues(three).join()).toMatch(/1–2 bugs \(got 3\)/);
+    expect(designIssues({ ...design, bugs: [design.bugs[0]!] })).toEqual([]);
     const hiddenOnly = {
       ...design,
       bugs: design.bugs.map((b) => ({ ...b, caught_by_visible_test: false })),
@@ -262,8 +279,10 @@ describe('generateProblem (fake provider, fake validator)', () => {
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
       research: false,
+      lockfile: fakeLockfile,
       provider,
       root,
+      durationMinutes: 60, // 2 bugs, like DESIGN
       reservedIds: new Set(['invoice-reminders-ts']), // collides with a "seed"
       emit: (e) => events.push(e),
       validate: async (dir) => {
@@ -306,9 +325,17 @@ describe('generateProblem (fake provider, fake validator)', () => {
     expect(manifest.id).toBe('invoice-reminders-ts-2');
     expect(manifest.bugs.map((b) => b.kind)).toEqual(['logic', 'async']);
     expect(manifest.runtime).toMatchObject({ dockerfile: 'Dockerfile', network: 'none' });
-    expect(await readFile(path.join(dir, 'Dockerfile'), 'utf8')).toContain(
-      'FROM node:24-bookworm-slim',
+    const dockerfile = await readFile(path.join(dir, 'Dockerfile'), 'utf8');
+    expect(dockerfile).toContain('FROM node:24-bookworm-slim');
+    // Reproducible installs: the resolved lockfile ships in the workspace, the image uses npm ci.
+    expect(dockerfile).toContain('COPY package.json package-lock.json /');
+    expect(dockerfile).toMatch(/RUN npm ci\b/);
+    expect(await readFile(path.join(dir, 'workspace', 'package-lock.json'), 'utf8')).toBe(
+      FAKE_LOCKFILE,
     );
+    // The docs step computes ticket examples from the starting code (bug planted).
+    const docs = provider.prompts.find((p) => p.startsWith('Write the candidate brief'))!;
+    expect(docs).toMatch(/<starting_code>[\s\S]*a \+ b \+ 1[\s\S]*<\/starting_code>/);
 
     // Template owns package.json; ../escape.ts was dropped; bug planted; feature file removed.
     const ws = path.join(dir, 'workspace');
@@ -356,6 +383,7 @@ interviewer notes
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
       research: false,
+      lockfile: fakeLockfile,
       provider,
       root,
       emit: () => undefined,
@@ -391,6 +419,7 @@ interviewer notes
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
       research: false,
+      lockfile: fakeLockfile,
       provider,
       root,
       emit: () => undefined,
@@ -400,6 +429,107 @@ interviewer notes
     expect(provider.docsPrompts).toHaveLength(2);
     expect(provider.docsPrompts[1]).toMatch(/does not follow the required skeleton/);
     expect(provider.docsPrompts[1]).toContain('missing the "## Your tasks" section');
+  });
+
+  it('normalises the brief and regenerates one that uses the real company name', async () => {
+    class RealNameDocs extends FakeProvider {
+      docsPrompts: string[] = [];
+      override async complete(req: CompletionRequest): Promise<string> {
+        if (req.prompt.startsWith('Write the candidate brief')) {
+          this.docsPrompts.push(req.prompt);
+          const brief =
+            this.docsPrompts.length === 1
+              ? BRIEF.replace('at Ledgerly.', 'at Acme Pay.')
+              : BRIEF.replace('at Ledgerly.\n\n**Time', 'at Ledgerly.\n**Time');
+          return `<<<FILE brief.md>>>\n${brief}\n<<<END FILE>>>\n<<<FILE notes.md>>>\nnotes\n<<<END FILE>>>`;
+        }
+        return super.complete(req);
+      }
+    }
+    const provider = new RealNameDocs();
+    const result = await generateProblem({
+      offer: { text: OFFER_TEXT },
+      research: false,
+      lockfile: fakeLockfile,
+      provider,
+      root,
+      emit: () => undefined,
+      validate: async () => report(true),
+    });
+    expect(result.valid).toBe(true);
+    expect(provider.docsPrompts).toHaveLength(2);
+    expect(provider.docsPrompts[1]).toContain('real company name (Acme Pay, Acme)');
+    expect(provider.docsPrompts[1]).toContain('"Ledgerly"');
+    const brief = await readFile(
+      path.join(root, 'data', 'problems', 'invoice-reminders-ts', 'brief.md'),
+      'utf8',
+    );
+    expect(brief).toContain('at Ledgerly.\n\n**Time: 50 minutes.**');
+  });
+
+  it('sends a README with the real company name to repair', async () => {
+    class RealNameReadme extends FakeProvider {
+      repairPrompts: string[] = [];
+      override async complete(req: CompletionRequest): Promise<string> {
+        if (req.prompt.startsWith('Write the REFERENCE')) {
+          const ref = await super.complete(req);
+          return `${ref}\n<<<FILE README.md>>>\n# Acme Pay reminders\n<<<END FILE>>>`;
+        }
+        if (req.prompt.startsWith('The generated exercise failed')) {
+          this.repairPrompts.push(req.prompt);
+          return '<<<FILE reference/README.md>>>\n# Ledgerly reminders\n<<<END FILE>>>';
+        }
+        return super.complete(req);
+      }
+    }
+    const provider = new RealNameReadme();
+    const result = await generateProblem({
+      offer: { text: OFFER_TEXT },
+      research: false,
+      lockfile: fakeLockfile,
+      provider,
+      root,
+      emit: () => undefined,
+      validate: async () => report(true),
+    });
+    expect(result).toMatchObject({ valid: true, rounds: 2 });
+    expect(provider.repairPrompts[0]).toContain('README.md uses the real company name');
+  });
+
+  it('retries a design whose bug count does not fit the duration, then accepts it', async () => {
+    const provider = new FakeProvider();
+    const result = await generateProblem({
+      offer: { text: OFFER_TEXT },
+      research: false,
+      lockfile: fakeLockfile,
+      provider,
+      root,
+      durationMinutes: 45, // 1 bug expected, DESIGN has 2
+      difficulty: 'hard',
+      emit: () => undefined,
+      validate: async () => report(true),
+    });
+    expect(result.valid).toBe(true);
+    expect(provider.calls.filter((c) => c === 'design')).toHaveLength(2);
+    const designs = provider.prompts.filter((p) => p.startsWith('Design a live-coding'));
+    expect(designs[0]).toContain('Exactly 1 bug ');
+    expect(designs[1]).toContain('plan exactly 1 bug for 45 minutes (got 2)');
+  });
+
+  it('fails with a public message when the lockfile cannot be resolved', async () => {
+    await expect(
+      generateProblem({
+        offer: { text: OFFER_TEXT },
+        research: false,
+        lockfile: async () => {
+          throw new Error('npm ERR! network');
+        },
+        provider: new FakeProvider(),
+        root,
+        emit: () => undefined,
+        validate: async () => report(true),
+      }),
+    ).rejects.toThrow(/could not resolve the typescript dependencies into package-lock\.json/);
   });
 
   it('fails without saving when the brief never follows the structure', async () => {
@@ -418,6 +548,7 @@ interviewer notes
       generateProblem({
         offer: { text: OFFER_TEXT },
         research: false,
+        lockfile: fakeLockfile,
         provider,
         root,
         emit: () => undefined,
@@ -433,6 +564,7 @@ interviewer notes
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
       research: false,
+      lockfile: fakeLockfile,
       provider: new FakeProvider(),
       root,
       maxRounds: 2,
@@ -513,5 +645,115 @@ describe('brief checks', () => {
     expect(leak('Two bugs were deliberately introduced.').join()).toContain('giveaway');
     expect(leak('We planted a few issues.').join()).toContain('giveaway');
     expect(leak('This rule is intentionally left open: ask questions.')).toEqual([]);
+  });
+
+  it('puts the time budget and "Done when" lines in their own paragraph', () => {
+    const glued = [
+      '## Context',
+      'You just joined the team.',
+      '**Time: 60 minutes.** Work in order.',
+      '',
+      '### Task 1 — Wrong totals (~10 min)',
+      '> Totals are off by one cent.',
+      '**Done when:** totals are right.',
+      '',
+      '```md',
+      'text',
+      '**Done when:** inside a fence, untouched',
+      '```',
+    ].join('\n');
+    const out = normalizeBrief(glued);
+    expect(out).toContain('You just joined the team.\n\n**Time: 60 minutes.**');
+    expect(out).toContain('> Totals are off by one cent.\n\n**Done when:** totals are right.');
+    expect(out).toContain('text\n**Done when:** inside a fence, untouched');
+    expect(normalizeBrief(out)).toBe(out); // idempotent
+    expect(normalizeBrief(BRIEF)).toBe(BRIEF);
+  });
+
+  it('asks for the time budget on its own line in the brief skeleton', () => {
+    const prompt = docsPrompt(ProblemDesign.parse(DESIGN), TEMPLATES.typescript!, 'x', {
+      durationMinutes: 60,
+    });
+    expect(prompt).toMatch(/does and for whom\.>\n\n\*\*Time: 60 minutes\.\*\*/);
+    expect(prompt).toContain('"Ledgerly" (fictional)');
+  });
+});
+
+describe('bug count (research doc §5: never more than 2 in an AI round)', () => {
+  const analysis = OfferAnalysis.parse(ANALYSIS);
+  const target = sizeTarget('mid', 60);
+  const prompt = (durationMinutes: number, difficulty?: 'easy' | 'medium' | 'hard') =>
+    designPrompt(
+      OFFER_TEXT,
+      analysis,
+      TEMPLATES.typescript!,
+      { durationMinutes, difficulty },
+      target,
+    );
+
+  it('scales with the duration, never with the difficulty', () => {
+    expect([45, 50, 52, 60, 67, 90].map(bugTarget)).toEqual([1, 1, 1, 2, 2, 2]);
+    for (const difficulty of ['easy', 'medium', 'hard'] as const) {
+      expect(prompt(60, difficulty)).toContain('Exactly 2 bugs');
+      expect(prompt(45, difficulty)).toContain('Exactly 1 bug ');
+      expect(prompt(60, difficulty)).not.toMatch(/pick [234]|2 to 4 bugs/);
+    }
+  });
+});
+
+describe('fictional names', () => {
+  const design = ProblemDesign.parse(DESIGN);
+
+  it('derives the distinctive tokens of the real company name', () => {
+    expect(companyNameTokens('Acme Pay')).toEqual(['Acme Pay', 'Acme']);
+    expect(companyNameTokens('Qonto SAS')).toEqual(['Qonto SAS', 'Qonto']);
+    expect(companyNameTokens('Unknown')).toEqual([]);
+    expect(companyNameTokens('')).toEqual([]);
+  });
+
+  it('matches whole words, case-sensitively', () => {
+    const tokens = companyNameTokens('Ramp');
+    expect(realNamesIn('Welcome to Ramp.', tokens)).toEqual(['Ramp']);
+    expect(realNamesIn('the ramp-up period, Rampart', tokens)).toEqual([]);
+  });
+
+  it('rejects the real company or an "X-like" competitor in the design', () => {
+    expect(designNameIssues(design, 'Acme Pay')).toEqual([]);
+    expect(designNameIssues({ ...design, title: 'Acme reminders' }, 'Acme Pay').join()).toMatch(
+      /real company name \(Acme\)/,
+    );
+    expect(
+      designNameIssues({ ...design, company_context: 'Stripe-like payments' }, 'Acme Pay').join(),
+    ).toMatch(/X-like/);
+    expect(
+      designNameIssues({ ...design, company_context: 'B2B SaaS, invoicing' }, 'Unknown'),
+    ).toEqual([]);
+  });
+
+  it('asks every step for a fictional company', () => {
+    const analysis = OfferAnalysis.parse(ANALYSIS);
+    const p = designPrompt(OFFER_TEXT, analysis, TEMPLATES.python!, {}, sizeTarget('mid', 60));
+    expect(p).toContain('Never\n  use the name of the company in the offer (Acme Pay)');
+    expect(p).toContain('"company_name"');
+    expect(referencePrompt(design, TEMPLATES.typescript!)).toContain('never a real company name');
+  });
+});
+
+describe('run command and lockfile templates', () => {
+  it('asks for a run command that works without arguments', () => {
+    const design = ProblemDesign.parse(DESIGN);
+    for (const t of [TEMPLATES.typescript!, TEMPLATES.python!]) {
+      expect(t.conventions('pkg')).toMatch(/NO arguments\) is the session's Run button/);
+      expect(referencePrompt(design, t)).toContain(`Run command: \`${t.commands('app').run}\``);
+    }
+  });
+
+  it('pins TypeScript dependencies with a template-owned lockfile', () => {
+    const ts = TEMPLATES.typescript!;
+    expect(ts.lockfile?.file).toBe('package-lock.json');
+    expect(ts.lockfile?.command).toContain('--package-lock-only');
+    expect(templatePaths(ts, 'x-ts', 'app').has('package-lock.json')).toBe(true);
+    expect(ts.dockerfile).toContain('COPY package.json package-lock.json /');
+    expect(ts.dockerfile).not.toMatch(/npm install/);
   });
 });

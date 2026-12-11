@@ -82,6 +82,15 @@ export function durationBand(minutes: number): DurationBand {
   return 75;
 }
 
+/**
+ * Bugs to plant (research doc §5/§7 #2): real AI rounds plant 1 bug, never more than 2. One
+ * (caught by a visible test) for the 45-minute band, two from 60 minutes (one visible, one
+ * hidden-only reported as a support ticket). Difficulty and seniority never add bugs.
+ */
+export function bugTarget(durationMinutes: number): 1 | 2 {
+  return durationBand(durationMinutes) === 45 ? 1 : 2;
+}
+
 /** Size target for a seniority × duration (staff/lead = senior codebase size). */
 export function sizeTarget(seniority: SeniorityLevel, durationMinutes: number): SizeTarget {
   const row = TABLE[seniority === 'staff' ? 'senior' : seniority];

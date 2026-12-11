@@ -15,6 +15,10 @@ export const CANARY = {
   fix: 'CANARY_FIX_c3d',
 };
 
+/** Stand-in for `generateLockfile` (which needs Docker with network). */
+export const FAKE_LOCKFILE = '{\n  "name": "fake",\n  "lockfileVersion": 3\n}\n';
+export const fakeLockfile = async (): Promise<string> => FAKE_LOCKFILE;
+
 export const OFFER_TEXT = `Acme Pay is hiring a Senior Backend Engineer (TypeScript, Node.js, Postgres).
 You will build our invoicing and payments platform used by thousands of SMBs. ${'Lorem ipsum dolor sit amet. '.repeat(10)}`;
 
@@ -44,6 +48,7 @@ export const RESEARCH = {
 export const DESIGN = {
   slug: 'invoice-reminders-ts',
   title: 'Invoice reminders service',
+  company_name: 'Ledgerly',
   company_context: 'Fintech, SMB invoicing',
   summary: 'Sends reminders for overdue invoices.',
   package_name: 'app',
@@ -126,8 +131,9 @@ export function addCents(a: number, b: number): number {
 export const BRIEF = `# Invoice reminders
 
 ## Context
-You just joined the billing team at Acme Pay. **Time: 50 minutes.** You are not expected to
-finish everything.
+You just joined the billing team at Ledgerly.
+
+**Time: 50 minutes.** You are not expected to finish everything.
 
 ## What you're working on
 A small TypeScript service: \`src/money.ts\`, \`src/main.ts\`, tests in \`tests/\`.

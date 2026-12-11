@@ -13,7 +13,7 @@ import { validateProblem } from './validate.js';
 
 const enabled = process.env.DOCKER_TESTS === '1' && (await dockerAvailable());
 
-const MANIFEST = `
+const manifest = (run = 'python calc.py') => `
 id: tiny-calc
 title: Tiny calc
 language: python
@@ -23,6 +23,7 @@ runtime:
   image: python:3.13-slim
 commands:
   test: python -m unittest discover -s tests -t . -v
+  run: ${JSON.stringify(run)}
 `;
 
 const PATCH_OK = `diff --git a/calc.py b/calc.py
@@ -43,11 +44,15 @@ const PATCH_NOOP = `diff --git a/calc.py b/calc.py
      return a - b
 `;
 
-async function fixture(root: string, name: string, opts: { calc: string; patch: string }) {
+async function fixture(
+  root: string,
+  name: string,
+  opts: { calc: string; patch: string; run?: string },
+) {
   const dir = path.join(root, name);
   await mkdir(path.join(dir, 'workspace', 'tests'), { recursive: true });
   await mkdir(path.join(dir, 'hidden', 'tests'), { recursive: true });
-  await writeFile(path.join(dir, 'problem.yaml'), MANIFEST);
+  await writeFile(path.join(dir, 'problem.yaml'), manifest(opts.run));
   await writeFile(path.join(dir, 'brief.md'), '# Tiny calc\n');
   await writeFile(path.join(dir, 'workspace', 'calc.py'), opts.calc);
   await writeFile(path.join(dir, 'workspace', 'tests', '__init__.py'), '');
@@ -90,10 +95,37 @@ describe.skipIf(!enabled)('validateProblem (docker)', () => {
       ['package', true],
       ['image', true],
       ['pristine visible tests fail', true],
+      ['run command works', true],
       ['solution.patch applies', true],
       ['solved visible tests pass', true],
       ['solved visible + hidden tests pass', true],
     ]);
+    expect(report.valid).toBe(true);
+  }, 300_000);
+
+  it('rejects a run command that exits with an error (usage error, crash)', async () => {
+    const dir = await fixture(tmp, 'bad-run', {
+      calc: 'def add(a, b):\n    return a - b\n',
+      patch: PATCH_OK,
+      run: 'python -c "import sys; print(\'usage: calc <cmd>\'); sys.exit(2)"',
+    });
+    const report = await validateProblem(dir);
+    expect(report.valid).toBe(false);
+    expect(report.steps.at(-1)).toMatchObject({ name: 'run command works', ok: false });
+    expect(report.steps.at(-1)?.detail).toContain('exit 2');
+  }, 300_000);
+
+  it('accepts a run command that keeps running (server)', async () => {
+    const dir = await fixture(tmp, 'server-run', {
+      calc: 'def add(a, b):\n    return a - b\n',
+      patch: PATCH_OK,
+      run: 'python -m http.server 8000 --bind 127.0.0.1',
+    });
+    const report = await validateProblem(dir, { runTimeoutMs: 3_000 });
+    expect(report.steps.find((s) => s.name === 'run command works')).toMatchObject({
+      ok: true,
+      detail: expect.stringContaining('still running'),
+    });
     expect(report.valid).toBe(true);
   }, 300_000);
 

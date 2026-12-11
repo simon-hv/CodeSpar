@@ -20,15 +20,25 @@ import type { LlmProvider } from '../llm/provider.js';
 import { docker } from '../problems/docker.js';
 import { REPO_ROOT } from '../problems/loader.js';
 import { validateProblem, type ValidationReport } from '../problems/validate.js';
-import { briefLeaks, briefStructureIssues } from './brief.js';
+import { briefLeaks, briefStructureIssues, normalizeBrief } from './brief.js';
 import {
+  bugTarget,
   calibrate,
   calibrationAdvice,
   designSizeIssues,
   seniorityLevel,
   sizeTarget,
 } from './calibration.js';
-import { CompanyResearch, designIssues, OfferAnalysis, ProblemDesign } from './design.js';
+import {
+  CompanyResearch,
+  companyNameTokens,
+  designIssues,
+  designNameIssues,
+  MAX_BUGS,
+  OfferAnalysis,
+  ProblemDesign,
+  realNamesIn,
+} from './design.js';
 import {
   extractJson,
   formatFileBlocks,
@@ -36,6 +46,7 @@ import {
   safeRelPath,
   type FileMap,
 } from './fileBlocks.js';
+import { generateLockfile } from './lockfile.js';
 import { loadOffer } from './offer.js';
 import * as prompts from './prompts.js';
 import { companyProfile, gatherCompanySources, type ResearchOptions } from './research.js';
@@ -67,6 +78,8 @@ export interface GenerateOptions {
   signal?: AbortSignal;
   /** Company research options (fetcher, bounds); `false` skips the step (offer only). */
   research?: Omit<ResearchOptions, 'signal'> | false;
+  /** Lockfile resolver (default: `generateLockfile`, in Docker with network). */
+  lockfile?: typeof generateLockfile;
 }
 
 export interface GenerateResult {
@@ -305,8 +318,12 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
   sized.target = sizeGoal;
   log(`size target (${level}, ${durationMinutes} min): ${JSON.stringify(sizeGoal)}`);
 
-  // 3. Design (hidden): bugs, feature, file plan. Hard calibration gate (bugs/feature) and a
-  // soft size gate (file plan vs target): one retry with feedback, then the size is accepted.
+  const expectedBugs = bugTarget(durationMinutes);
+  const realNames = companyNameTokens(analysis.company);
+
+  // 3. Design (hidden): bugs, feature, file plan. Hard calibration gate (1–2 bugs, feature) and
+  // soft gates (bug count for the duration, file plan vs target, fictional names): one retry
+  // with feedback, then the design is accepted.
   const design = await step(
     'design',
     async () => {
@@ -326,16 +343,24 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
           (v) => ProblemDesign.parse(v),
         );
         const issues = designIssues(d);
-        const size = designSizeIssues(d, template.codeExtensions, sizeGoal);
-        if (issues.length === 0 && (size.length === 0 || attempt === 1)) {
-          if (size.length) log(`design accepted with size issues: ${size.join('; ')}`);
+        const soft = [
+          ...(d.bugs.length !== expectedBugs
+            ? [
+                `plan exactly ${expectedBugs} bug${expectedBugs === 1 ? '' : 's'} for ${durationMinutes} minutes (got ${d.bugs.length})`,
+              ]
+            : []),
+          ...designSizeIssues(d, template.codeExtensions, sizeGoal),
+          ...designNameIssues(d, analysis.company),
+        ];
+        if (issues.length === 0 && (soft.length === 0 || attempt === 1)) {
+          if (soft.length) log(`design accepted with soft issues: ${soft.join('; ')}`);
           return d;
         }
-        feedback = [...issues, ...size].join('; ');
+        feedback = [...issues, ...soft].join('; ');
         log(`design rejected: ${feedback}`);
       }
       throw new GeneratorError(
-        'the design did not meet the calibration rules (2–4 bugs of different kinds, 1 feature)',
+        `the design did not meet the calibration rules (1–${MAX_BUGS} bugs of different kinds, 1 feature)`,
       );
     },
     (d) => `${d.files.length} files planned`,
@@ -359,10 +384,24 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
       );
       const ref: FileMap = new Map([...files].filter(([rel]) => keepWorkspacePath(rel)));
       if (ref.size < 3) throw new GeneratorError('the model did not return a codebase');
-      for (const [rel, content] of Object.entries(
-        template.workspaceFiles(design.slug, design.package_name),
-      )) {
+      const fixed = template.workspaceFiles(design.slug, design.package_name);
+      for (const [rel, content] of Object.entries(fixed)) {
         if (!ref.has(rel) || owned.has(rel)) ref.set(rel, content);
+      }
+      // Pinned dependency versions (the manifest is template-owned, so this is done once).
+      if (template.lockfile) {
+        try {
+          ref.set(
+            template.lockfile.file,
+            await (opts.lockfile ?? generateLockfile)(template, fixed, opts.signal),
+          );
+        } catch (err) {
+          opts.signal?.throwIfAborted();
+          log(`lockfile: ${err instanceof Error ? err.message : String(err)}`);
+          throw new GeneratorError(
+            `could not resolve the ${template.language} dependencies into ${template.lockfile.file} (Docker with network access is needed)`,
+          );
+        }
       }
       return ref;
     },
@@ -423,25 +462,43 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
     const wsPaths = [...workspaceFiles(state).keys()].sort();
     const tree = wsPaths.join('\n');
     const testCommand = state.template.commands(design.package_name).test;
+    // Starting versions of the files with planted bugs, so ticket examples are computed from
+    // the code the candidate gets (not guessed from the design's symptom).
+    const startingCode = formatFileBlocks(
+      [...state.buggy].filter((e): e is [string, string] => e[1] !== null),
+    );
     let feedback: string | undefined;
     let leaked = false;
     for (let attempt = 0; attempt < BRIEF_ATTEMPTS; attempt++) {
       const { files } = parseFileBlocks(
-        await ask('docs', prompts.docsPrompt(design, template, tree, prefs, feedback), 32_000),
+        await ask(
+          'docs',
+          prompts.docsPrompt(design, template, tree, prefs, feedback, startingCode),
+          32_000,
+        ),
       );
-      const brief = files.get('brief.md');
+      const raw = files.get('brief.md');
       const notes = files.get('notes.md');
-      if (!brief || !notes) {
+      if (!raw || !notes) {
         feedback = 'you must return both brief.md and notes.md';
         log('docs: missing brief.md or notes.md');
         continue;
       }
+      const brief = normalizeBrief(raw);
       const leaks = briefLeaks(brief, design, state.hidden.keys());
-      const structure = briefStructureIssues(brief, {
-        minTasks: design.bugs.length + 1,
-        testCommand,
-        workspaceFiles: wsPaths,
-      });
+      const names = realNamesIn(brief, realNames);
+      const structure = [
+        ...briefStructureIssues(brief, {
+          minTasks: design.bugs.length + 1,
+          testCommand,
+          workspaceFiles: wsPaths,
+        }),
+        ...(names.length
+          ? [
+              `it uses the real company name (${names.join(', ')}): use the fictional company${design.company_name ? ` "${design.company_name}"` : ''}`,
+            ]
+          : []),
+      ];
       if (leaks.length === 0 && structure.length === 0) {
         state.brief = brief;
         state.notes = notes;
@@ -479,7 +536,7 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
     const ws = workspaceFiles(state);
     const calibration = calibrate(ws, template.codeExtensions, design, sizeGoal);
     log(`[r${round}] calibration: ${JSON.stringify(calibration)}`);
-    const lint = staticChecks(state);
+    const lint = staticChecks(state, realNames);
     report = await step(
       'validate',
       async () => {
@@ -504,7 +561,7 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
       valid,
       checks: [
         ...report.steps.map((s) => ({ name: s.name, ok: s.ok })),
-        { name: 'no giveaway comments', ok: lint.length === 0 },
+        { name: 'no giveaway comments or real names', ok: lint.length === 0 },
       ],
       calibration,
     });
@@ -589,9 +646,20 @@ function workspaceFiles(s: PackageState): FileMap {
   return ws;
 }
 
-/** Giveaway markers in code the candidate sees (only lines changed by the bug planting). */
-export function staticChecks(s: PackageState): string[] {
+/**
+ * Giveaway markers in code the candidate sees (only lines changed by the bug planting), and
+ * real company names (`realNames`, from the offer) in the workspace READMEs.
+ */
+export function staticChecks(s: PackageState, realNames: string[] = []): string[] {
   const issues: string[] = [];
+  for (const [rel, content] of workspaceFiles(s)) {
+    if (!/^readme(\.|$)/i.test(path.posix.basename(rel))) continue;
+    const found = realNamesIn(content, realNames);
+    if (found.length)
+      issues.push(
+        `${rel} uses the real company name (${found.join(', ')}): use the fictional company${s.design.company_name ? ` "${s.design.company_name}"` : ''}`,
+      );
+  }
   for (const [rel, content] of s.buggy) {
     if (content === null) continue;
     const before = new Set((s.reference.get(rel) ?? '').split('\n'));

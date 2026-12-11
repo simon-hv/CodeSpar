@@ -17,7 +17,7 @@ import {
   rankLinks,
   type PageFetcher,
 } from './research.js';
-import { CANARY, FakeProvider, OFFER_TEXT, RESEARCH } from './testFixtures.js';
+import { CANARY, FakeProvider, fakeLockfile, OFFER_TEXT, RESEARCH } from './testFixtures.js';
 
 const ACME = { company: 'Acme Pay', product: 'Invoicing and payments for SMBs', website: null };
 
@@ -302,6 +302,7 @@ describe('generateProblem with company research', () => {
     const asked: string[] = [];
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
+      lockfile: fakeLockfile,
       provider,
       root,
       emit: (e) => events.push(e),
@@ -360,6 +361,7 @@ describe('generateProblem with company research', () => {
     const events: GenerateEventInput[] = [];
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
+      lockfile: fakeLockfile,
       provider,
       root,
       emit: (e) => events.push(e),
@@ -397,6 +399,7 @@ describe('generateProblem with company research', () => {
     const events: GenerateEventInput[] = [];
     const result = await generateProblem({
       offer: { text: OFFER_TEXT },
+      lockfile: fakeLockfile,
       provider,
       root,
       emit: (e) => events.push(e),

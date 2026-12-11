@@ -19,6 +19,12 @@ export interface LanguageTemplate {
   conventions(packageName: string): string;
   /** Source/test file extensions counted as LOC. */
   codeExtensions: string[];
+  /**
+   * Lockfile generated from the fixed manifest in a throwaway container with network (the
+   * session and validation containers are offline), so the image build installs exactly the
+   * same versions every time (`npm ci`).
+   */
+  lockfile?: { file: string; image: string; command: string };
 }
 
 const TS_DOCKERFILE = `# Build context: workspace/ (never the problem folder, so hidden/ can't leak into the image).
@@ -27,8 +33,9 @@ FROM node:24-bookworm-slim
 # Dependencies live in /node_modules, outside /workspace: the session bind-mounts the
 # candidate's workspace over /workspace, and Node resolves packages up the directory tree.
 WORKDIR /
-COPY package.json /
-RUN npm install --no-audit --no-fund && npm cache clean --force
+# package-lock.json is generated with the package (reproducible installs).
+COPY package.json package-lock.json /
+RUN npm ci --no-audit --no-fund && npm cache clean --force
 ENV PATH=/node_modules/.bin:$PATH \\
     NPM_CONFIG_UPDATE_NOTIFIER=false
 
@@ -104,11 +111,21 @@ export default defineConfig({
   verbatimModuleSyntax (use \`import type\` for types), relative imports WITH the .ts extension
   (e.g. import { x } from './money.ts').
 - Layout: source under src/ (entry point src/main.ts for \`npm start\`), visible tests under
-  tests/*.test.ts. Hidden tests go to tests/hidden/*.test.ts and import source with
+  tests/*.test.ts.
+- \`npm start\` (= node src/main.ts, NO arguments) is the session's Run button: it must either
+  run a short demo on the bundled sample data, print a readable result and exit 0, or start
+  the HTTP server (127.0.0.1) and keep running. Never exit with a usage error when called
+  without arguments (subcommands/options are fine, with a no-argument default).
+- Hidden tests go to tests/hidden/*.test.ts and import source with
   '../../src/....ts'.
 - \`npm test\` runs \`vitest run\` (tests/**/*.test.ts). No network: tests must not open
   outbound connections (an HTTP server on 127.0.0.1 with port 0 is fine).`,
   codeExtensions: ['.ts', '.js', '.mjs'],
+  lockfile: {
+    file: 'package-lock.json',
+    image: 'node:24-bookworm-slim',
+    command: 'npm install --package-lock-only --ignore-scripts --no-audit --no-fund',
+  },
 };
 
 const python: LanguageTemplate = {
@@ -144,6 +161,11 @@ asyncio.run inside the test).
 - Fixed files you must NOT write: pyproject.toml, requirements.txt, .gitignore.
 - Package: ${pkg}/ (write ${pkg}/__init__.py yourself if it should export things; it may stay
   empty) with ${pkg}/__main__.py for \`python -m ${pkg}\`.
+- \`python -m ${pkg}\` (NO arguments) is the session's Run button: it must either run a short
+  demo on the bundled sample data (path resolved relative to the package, not the cwd), print
+  a readable result and exit 0, or start the HTTP server (127.0.0.1) and keep running. Never
+  exit with a usage error when called without arguments (argparse subcommands are fine, with
+  a no-argument default).
 - Visible tests: tests/test_*.py (optional tests/conftest.py). Hidden tests go to
   tests/hidden/test_hidden_*.py (unique basenames, no __init__.py, no conftest.py there; they
   must not import visible test helpers) and import from ${pkg}.
@@ -156,6 +178,7 @@ export const TEMPLATES: Record<GeneratorLanguage, LanguageTemplate> = { typescri
 /** Paths the model may not write (template-owned), per language. */
 export function templatePaths(t: LanguageTemplate, slug: string, pkg: string): Set<string> {
   const owned = new Set(Object.keys(t.workspaceFiles(slug, pkg)));
+  if (t.lockfile) owned.add(t.lockfile.file);
   // The package __init__ is a default the model may override.
   owned.delete(`${pkg}/__init__.py`);
   return owned;
