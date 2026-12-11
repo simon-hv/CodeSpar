@@ -4,6 +4,7 @@ import { SETTINGS_KEY } from '../lib/providers';
 import { Dialog } from './Dialog';
 import { SettingsForm } from './SettingsForm';
 import { ui } from './buttonStyles';
+import { StableLabel } from './StableLabel';
 
 interface SettingsDialogProps {
   onClose: () => void;
@@ -52,7 +53,10 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
             disabled={settings.isFetching}
             onClick={() => void settings.refetch()}
           >
-            {settings.isFetching ? 'Retrying…' : 'Retry'}
+            <StableLabel
+              label={settings.isFetching ? 'Retrying…' : 'Retry'}
+              labels={['Retry', 'Retrying…']}
+            />
           </button>
         </div>
       ) : (

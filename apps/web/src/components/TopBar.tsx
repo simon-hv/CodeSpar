@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 import { Brand } from './AppShell';
+import { StableLabel } from './StableLabel';
 
 const buttonBase =
-  'rounded px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40';
+  'whitespace-nowrap rounded px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40';
 
 export interface TopBarProps {
   title: string;
@@ -72,7 +73,10 @@ export function TopBar({
           disabled={ending || ended}
           className={`${buttonBase} bg-red-700 text-white hover:bg-red-600`}
         >
-          {ended ? 'Ended' : ending ? 'Ending…' : 'End'}
+          <StableLabel
+            label={ended ? 'Ended' : ending ? 'Ending…' : 'End'}
+            labels={['End', 'Ending…', 'Ended']}
+          />
         </button>
       )}
     </header>

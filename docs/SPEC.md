@@ -27,6 +27,9 @@ can be exposed on a LAN/VPN or behind a reverse proxy by listing the hostname in
 ```
 
 All panes resizable (react-resizable-panels). Desktop only (it is an IDE); no mobile layout.
+Buttons stay on one line, and a button whose label changes while it works ("Save" → "Saving…",
+"Start session" → "Starting…") keeps the width of its longest label (`StableLabel`), so nothing
+around it moves.
 
 ## 2. Stack
 

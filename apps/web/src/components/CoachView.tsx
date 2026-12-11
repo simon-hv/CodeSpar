@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { useStickToBottom } from '../lib/useStickToBottom';
 import { JumpToLatest, WorkingIndicator } from './ChatWidgets';
+import { StableLabel } from './StableLabel';
 
 export interface CoachViewProps {
   sessionId: string;
@@ -149,7 +150,10 @@ export function CoachView({ sessionId, live }: CoachViewProps) {
             disabled={!live || reply.isPending}
             className="rounded bg-ide-accent px-2 py-0.5 text-[11px] font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {reply.isPending ? 'Asking…' : 'Ask coach'}
+            <StableLabel
+              label={reply.isPending ? 'Asking…' : 'Ask coach'}
+              labels={['Ask coach', 'Asking…']}
+            />
           </button>
           {!live && <span className="text-[10px] text-ide-muted">Session ended</span>}
           <span className="ml-auto truncate text-[10px] text-ide-muted">

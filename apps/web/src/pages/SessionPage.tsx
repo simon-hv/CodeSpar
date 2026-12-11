@@ -33,6 +33,9 @@ import { useCloseTabShortcut } from '../lib/shortcuts';
 import type { TimerPhase } from '../lib/timer';
 import { useSessionSocket } from '../lib/useSessionSocket';
 import { useWorkspaceModels } from '../lib/useWorkspaceModels';
+import { StableLabel } from '../components/StableLabel';
+
+const KEEP_GOING_LABEL = `Keep going (${OVERTIME_MINUTES} more minutes)`;
 
 const END_REASON_TEXT: Record<SessionEndReason, string> = {
   user: 'You ended the session.',
@@ -644,7 +647,10 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
                 disabled={ending}
                 onClick={() => void endSession()}
               >
-                {ending ? 'Ending…' : 'End session'}
+                <StableLabel
+                  label={ending ? 'Ending…' : 'End session'}
+                  labels={['End session', 'Ending…']}
+                />
               </button>
             </>
           }
@@ -673,7 +679,10 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
                 disabled={extending}
                 onClick={() => void keepGoing()}
               >
-                {extending ? 'Extending…' : `Keep going (${OVERTIME_MINUTES} more minutes)`}
+                <StableLabel
+                  label={extending ? 'Extending…' : KEEP_GOING_LABEL}
+                  labels={[KEEP_GOING_LABEL, 'Extending…']}
+                />
               </button>
               <button
                 type="button"
@@ -681,7 +690,10 @@ function SessionWorkspace({ session: initial }: { session: SessionInfo }) {
                 disabled={ending}
                 onClick={() => void endSession()}
               >
-                {ending ? 'Ending…' : 'End session'}
+                <StableLabel
+                  label={ending ? 'Ending…' : 'End session'}
+                  labels={['End session', 'Ending…']}
+                />
               </button>
             </>
           }

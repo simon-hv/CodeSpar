@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { AppShell, Link, SectionHeader } from '../components/AppShell';
 import { ui } from '../components/buttonStyles';
+import { StableLabel } from '../components/StableLabel';
 import { saveOfferDraft } from '../generate/offerDraft';
 import { api } from '../lib/api';
 import { navigate } from '../lib/router';
@@ -156,7 +157,10 @@ export function HomePage() {
                     onClick={() => start.mutate(p.id)}
                     className={`${ui.secondary} w-36`}
                   >
-                    {starting ? 'Starting container…' : 'Start session'}
+                    <StableLabel
+                      label={starting ? 'Starting…' : 'Start session'}
+                      labels={['Start session', 'Starting…']}
+                    />
                   </button>
                 </li>
               );
