@@ -103,7 +103,8 @@ Rules:
   CLI checks this (also used by the generator).
 - Target: 2–4 bugs of varied kinds (logic, async/race, data/edge case, wrong assumption about
   an API) + one feature, solvable in 45–60 min by a senior with an agent; codebase small
-  enough to read (≈ 10–25 files, ≈ 500–1500 LOC), realistic (not a toy kata).
+  enough to get oriented in ~5 minutes (size scaled by seniority × duration, see §8 "Size
+  target", e.g. mid/60 min ≈ 8–12 source + test files, 450–800 LOC), realistic (not a toy kata).
 
 ## 4. Session runner (Docker)
 
@@ -381,18 +382,50 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
     aborts. Fetched sources are kept in the run folder (`research.json`).
   - UI: "Researching <company>…" in the output, then a "Company profile" panel (summary,
     entities, stack, engineering, scale, interview format, source links) in the job view.
+- **Size target** (`apps/server/src/generator/calibration.ts`, `sizeTarget(seniority,
+  duration)`, research doc §5): real AI-assisted rounds use a codebase of a few hundred lines
+  the candidate maps in ~5 minutes. Seniority comes from the offer analysis (junior / mid /
+  senior / staff-lead → staff uses the senior size; unknown → mid); duration bands: ≤ 52 min →
+  45, ≤ 67 → 60, longer → 75–90.
+
+  | Seniority | 45 min | 60 min | 75–90 min |
+  |---|---|---|---|
+  | junior | 5–8 files, 250–450 LOC | 6–10, 300–550 | 8–12, 400–700 |
+  | mid | 6–10, 350–600 | 8–12, 450–800 | 10–15, 600–1,000 |
+  | senior / staff | 8–12, 450–750 | 10–15, 600–1,000 | 12–18, 800–1,300 |
+
+  - "files" = what the candidate reads: **source + test files**. Fixed config and boilerplate
+    (`package.json`, lockfiles, `tsconfig*`, `vitest.config.*`, `pyproject.toml`,
+    `requirements.txt`, `conftest.py`, `__init__.py`, `.gitignore`, README, Dockerfile) and
+    data fixtures are not counted; every workspace file counts towards a separate cap
+    (`maxTotalFiles` = max files + 8). LOC = non-blank source + test lines.
+  - The target is in the system prompt (once the offer is analysed) and the design prompt,
+    with layout rules: a few cohesive modules (model, core logic, one adapter/IO module, entry
+    point, data/fixtures folder), no single-function files, no index/barrel files that only
+    re-export, at most 2 folder levels under `src/` (or the package), a few test files (one per
+    main module). The reference prompt asks for exactly the planned files.
+  - Gates are soft: the design's file plan is checked (too many source + test files or files
+    in total, barrels, deep folders) and the design is retried once with that feedback, then
+    accepted; after validation round 1 the calibration advice (counts vs target, deep folders,
+    barrel files) goes into the repair prompt. A size miss never fails a job.
+  - The `validation` progress event carries the calibration: `files` (source + test),
+    `sourceFiles`, `testFiles`, `totalFiles`, `loc`, the `target` and the in-range flags; the
+    CLI and the Generate page print both counts next to the target.
 - Exposed as a CLI (`pnpm generate --offer <url|file>`) and a UI form (job runs on the server,
   progress streamed). Generation never shows the bugs to the user in the UI.
 - **Brief structure** (`apps/server/src/generator/brief.ts`, prompt in `prompts.ts` docsPrompt):
   `# <title>` then these `##` sections in order — `Context` (team, product, time budget, "not
-  expected to finish everything"), `What you're working on` (codebase tour), `Your tasks`
+  expected to finish everything"), `What you're working on` (orientation in ≤ 12 lines that
+  names, by workspace path, the 2–4 files to start from — entry point, core logic, where the
+  tests live — chosen by role, never by where a problem is), `Your tasks`
   (`### Task 1 — …` numbered in order: one symptom-only support ticket per bug, the feature last
   with its contract; every task ends with a `**Done when:**` line), optional `Open questions`
   (only points the hidden tests do not check, flagged as left open on purpose: decide and state
   the assumption), optional `Stretch (optional, not graded)`, `Constraints and AI usage`,
   `How to run and test` (must give the test command), `What "done" looks like` (incl. the
   end-of-session summary of what is unfinished or risky). The docs step rejects a brief that
-  misses a section/task/"Done when" or leaks hidden data (bug ids, hint wording, mechanisms,
+  misses a section/task/"Done when", has a tour longer than 12 lines or naming fewer than 2
+  workspace files/folders (README excluded), or leaks hidden data (bug ids, hint wording, mechanisms,
   hidden test file names, "planted"/"intentionally introduced" wording) and regenerates it with
   the reasons as feedback (3 attempts, then the job fails; nothing is saved).
 - Calibration against real AI-assisted interview formats (sources, seniority × duration

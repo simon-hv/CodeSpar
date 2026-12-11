@@ -13,6 +13,7 @@ import {
   type GenerateStep,
   type GeneratorLanguage,
   type OfferSummary,
+  type SizeTarget,
 } from '@codespar/shared';
 import { stringify as toYaml } from 'yaml';
 import type { LlmProvider } from '../llm/provider.js';
@@ -20,7 +21,13 @@ import { docker } from '../problems/docker.js';
 import { REPO_ROOT } from '../problems/loader.js';
 import { validateProblem, type ValidationReport } from '../problems/validate.js';
 import { briefLeaks, briefStructureIssues } from './brief.js';
-import { calibrate, calibrationAdvice } from './calibration.js';
+import {
+  calibrate,
+  calibrationAdvice,
+  designSizeIssues,
+  seniorityLevel,
+  sizeTarget,
+} from './calibration.js';
 import { CompanyResearch, designIssues, OfferAnalysis, ProblemDesign } from './design.js';
 import {
   extractJson,
@@ -112,13 +119,16 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
   };
   let callNo = 0;
 
+  // Size target (seniority × duration); known once the offer is analysed.
+  const sized: { target?: SizeTarget } = {};
+
   const ask = async (name: string, prompt: string, maxTokens = 64_000): Promise<string> => {
     opts.signal?.throwIfAborted();
     const n = String(++callNo).padStart(2, '0');
     await writeFile(path.join(runDir, `${n}-${name}.prompt.txt`), prompt);
     const started = Date.now();
     const reply = await opts.provider.complete({
-      system: prompts.SYSTEM,
+      system: prompts.system(sized.target),
       prompt,
       maxTokens,
       signal: opts.signal,
@@ -289,7 +299,14 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
     });
   }
 
-  // 3. Design (hidden): bugs, feature, file plan. Hard calibration gate, one retry.
+  const durationMinutes = opts.durationMinutes ?? 50;
+  const level = seniorityLevel(analysis.seniority);
+  const sizeGoal = sizeTarget(level, durationMinutes);
+  sized.target = sizeGoal;
+  log(`size target (${level}, ${durationMinutes} min): ${JSON.stringify(sizeGoal)}`);
+
+  // 3. Design (hidden): bugs, feature, file plan. Hard calibration gate (bugs/feature) and a
+  // soft size gate (file plan vs target): one retry with feedback, then the size is accepted.
   const design = await step(
     'design',
     async () => {
@@ -297,12 +314,24 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
       for (let attempt = 0; attempt < 2; attempt++) {
         const d = await askJson(
           'design',
-          prompts.designPrompt(offer, analysis, template, prefs, feedback, company?.profile),
+          prompts.designPrompt(
+            offer,
+            analysis,
+            template,
+            prefs,
+            sizeGoal,
+            feedback,
+            company?.profile,
+          ),
           (v) => ProblemDesign.parse(v),
         );
         const issues = designIssues(d);
-        if (issues.length === 0) return d;
-        feedback = issues.join('; ');
+        const size = designSizeIssues(d, template.codeExtensions, sizeGoal);
+        if (issues.length === 0 && (size.length === 0 || attempt === 1)) {
+          if (size.length) log(`design accepted with size issues: ${size.join('; ')}`);
+          return d;
+        }
+        feedback = [...issues, ...size].join('; ');
         log(`design rejected: ${feedback}`);
       }
       throw new GeneratorError(
@@ -314,7 +343,6 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
   if (template.language === 'typescript') design.package_name = 'app';
   const difficulty: Difficulty =
     opts.difficulty ?? (/senior|staff|lead/i.test(analysis.seniority) ? 'medium' : 'easy');
-  const durationMinutes = opts.durationMinutes ?? 50;
 
   const owned = templatePaths(template, design.slug, design.package_name);
   const keepWorkspacePath = (rel: string) =>
@@ -392,7 +420,8 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
   // with "Done when", see brief.ts) and carry no hidden data. A bad brief is regenerated with
   // the reasons as feedback, never shipped.
   await step('docs', async () => {
-    const tree = [...workspaceFiles(state).keys()].sort().join('\n');
+    const wsPaths = [...workspaceFiles(state).keys()].sort();
+    const tree = wsPaths.join('\n');
     const testCommand = state.template.commands(design.package_name).test;
     let feedback: string | undefined;
     let leaked = false;
@@ -411,6 +440,7 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
       const structure = briefStructureIssues(brief, {
         minTasks: design.bugs.length + 1,
         testCommand,
+        workspaceFiles: wsPaths,
       });
       if (leaks.length === 0 && structure.length === 0) {
         state.brief = brief;
@@ -446,7 +476,9 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
   for (round = 1; round <= maxRounds; round++) {
     opts.signal?.throwIfAborted();
     await step('assemble', () => assemble(state, pkgDir, root), undefined, round);
-    const calibration = calibrate(workspaceFiles(state), template.codeExtensions, design);
+    const ws = workspaceFiles(state);
+    const calibration = calibrate(ws, template.codeExtensions, design, sizeGoal);
+    log(`[r${round}] calibration: ${JSON.stringify(calibration)}`);
     const lint = staticChecks(state);
     report = await step(
       'validate',
@@ -484,7 +516,9 @@ export async function generateProblem(opts: GenerateOptions): Promise<GenerateRe
         .map((s) => `## ${s.name}: ${s.detail}\n${s.output ?? ''}`),
       ...lint.map((l) => `## static check: ${l}`),
       ...(round === 1
-        ? calibrationAdvice(calibration).map((a) => `## calibration (soft): ${a}`)
+        ? calibrationAdvice(calibration, ws, template.codeExtensions).map(
+            (a) => `## calibration (soft): ${a}`,
+          )
         : []),
     ].join('\n\n');
     await step(

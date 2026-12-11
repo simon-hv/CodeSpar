@@ -51,13 +51,42 @@ function headings(lines: string[]): Heading[] {
   return out;
 }
 
+/** Max non-blank lines of the "What you're working on" tour. */
+export const TOUR_MAX_LINES = 12;
+
+/**
+ * Workspace files (or folders, e.g. `tests/`) the tour names by path. Bare basenames count when
+ * unique in the workspace (`money.ts` for `src/money.ts`).
+ */
+export function tourFiles(text: string, workspaceFiles: Iterable<string>): string[] {
+  const files = [...workspaceFiles];
+  const dirs = new Set(files.flatMap((f) => (f.includes('/') ? [f.split('/')[0]! + '/'] : [])));
+  const baseCount = new Map<string, number>();
+  for (const f of files) {
+    const b = path.posix.basename(f);
+    baseCount.set(b, (baseCount.get(b) ?? 0) + 1);
+  }
+  const tokens = new Set(
+    [...text.matchAll(/[\w./-]+/g)].map((m) => m[0].replace(/^\.\//, '').replace(/[.,:;]+$/, '')),
+  );
+  const named = new Set<string>();
+  for (const f of files) {
+    const b = path.posix.basename(f);
+    if (/^readme/i.test(b)) continue;
+    if (tokens.has(f) || (baseCount.get(b) === 1 && tokens.has(b))) named.add(f);
+  }
+  for (const d of dirs) if (tokens.has(d)) named.add(d);
+  return [...named];
+}
+
 /**
  * Structural problems of a brief (empty = OK). `minTasks` = one task per reported problem
- * (bug ticket) plus the feature.
+ * (bug ticket) plus the feature. With `workspaceFiles`, the codebase tour is checked too
+ * (short, names ≥ 2 workspace files/folders).
  */
 export function briefStructureIssues(
   brief: string,
-  opts: { minTasks: number; testCommand: string },
+  opts: { minTasks: number; testCommand: string; workspaceFiles?: Iterable<string> },
 ): string[] {
   const issues: string[] = [];
   const lines = brief.split('\n');
@@ -106,6 +135,22 @@ export function briefStructureIssues(
         issues.push(`Task ${s.n} has no "**Done when:**" line`);
       }
     });
+  }
+
+  // Codebase tour: short, and it names the few files to start from (entry point, core logic,
+  // tests) so the candidate finds their way in minutes.
+  const tour = found.get("What you're working on");
+  if (tour && opts.workspaceFiles) {
+    const body = sectionBody(tour).filter((l) => l.trim() !== '');
+    if (body.length > TOUR_MAX_LINES)
+      issues.push(
+        `"## What you're working on" must be a short orientation (≤ ${TOUR_MAX_LINES} lines, got ${body.length})`,
+      );
+    const named = tourFiles(body.join('\n'), opts.workspaceFiles);
+    if (named.length < 2)
+      issues.push(
+        `"## What you're working on" must point at the 2–4 files to start from (entry point, core logic, tests) by their workspace path`,
+      );
   }
 
   const run = found.get('How to run and test');

@@ -109,7 +109,7 @@ function logLine(e: GenerateEvent): LogLine {
         at: e.at,
         tag: 'validate',
         tone: e.valid ? 'ok' : 'warn',
-        text: `round ${e.round}/${e.maxRounds}: ${e.valid ? 'valid' : 'not valid yet'} · ${passed}/${e.checks.length} checks · ${e.calibration.files} files, ${e.calibration.loc} LOC`,
+        text: `round ${e.round}/${e.maxRounds}: ${e.valid ? 'valid' : 'not valid yet'} · ${passed}/${e.checks.length} checks · ${e.calibration.files} source+test files (target ${e.calibration.target.files.join('–')}), ${e.calibration.totalFiles} in total, ${e.calibration.loc} LOC (target ${e.calibration.target.loc.join('–')})`,
       };
     }
     case 'done':

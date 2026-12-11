@@ -41,7 +41,9 @@ export function formatEvent(e: GenerateEventInput | GenerateEvent): string | nul
     case 'validation': {
       const checks = e.checks.map((c) => `${c.ok ? '✔' : '✘'} ${c.name}`).join(' · ');
       const c = e.calibration;
-      return `  round ${e.round}/${e.maxRounds}: ${e.valid ? 'VALID' : 'invalid'} — ${checks}\n  calibration: ${c.files} files${c.filesInRange ? '' : ' (out of range)'}, ${c.loc} LOC${c.locInRange ? '' : ' (out of range)'}, bugs ${c.bugsOk ? 'ok' : 'KO'}, feature ${c.featureOk ? 'ok' : 'KO'}`;
+      const t = c.target;
+      const off = (ok: boolean) => (ok ? '' : ' (off target)');
+      return `  round ${e.round}/${e.maxRounds}: ${e.valid ? 'VALID' : 'invalid'} — ${checks}\n  calibration: ${c.files} source+test files (${c.sourceFiles} src, ${c.testFiles} test; target ${t.files.join('–')})${off(c.filesInRange)}, ${c.totalFiles} files in total (max ${t.maxTotalFiles})${off(c.totalFilesOk)}, ${c.loc} LOC (target ${t.loc.join('–')})${off(c.locInRange)}, bugs ${c.bugsOk ? 'ok' : 'KO'}, feature ${c.featureOk ? 'ok' : 'KO'}`;
     }
     case 'done':
       return `${e.valid ? '✅' : '❌'} ${e.title} (${e.language}) — ${e.valid ? `valid, saved as ${e.problemId}` : 'not valid'} after ${e.rounds} round(s)`;
