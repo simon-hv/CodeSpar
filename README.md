@@ -99,7 +99,12 @@ Full specification: [`docs/SPEC.md`](docs/SPEC.md). Problem format:
 ## Requirements
 
 - **Node.js ≥ 22**
-- **pnpm 9** through Corepack: `corepack enable` (the version is pinned in `package.json`)
+- **pnpm**: the exact version is pinned in the `packageManager` field of `package.json`, and
+  you don't need to match it yourself. pnpm 10 or later downloads and runs the pinned version
+  automatically. Install pnpm with `npm install -g pnpm`, or with
+  [Corepack](https://github.com/nodejs/corepack) (`corepack enable`). Corepack is bundled
+  with Node.js 22–24 but not with Node.js 25 and later, where you first need
+  `npm install -g corepack`.
 - **Docker** (Engine or Docker Desktop), with the `docker` CLI on the `PATH` and the user that
   runs CodeSpar allowed to use the daemon. CodeSpar talks to the default socket, or to
   `DOCKER_HOST` if set.
@@ -123,7 +128,7 @@ Notes:
 ```sh
 git clone https://github.com/simon-hv/CodeSpar.git
 cd CodeSpar
-corepack enable
+npm install -g pnpm   # skip if pnpm is already installed (or use `corepack enable`, see Requirements)
 pnpm install
 pnpm dev
 ```
