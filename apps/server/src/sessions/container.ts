@@ -232,6 +232,47 @@ export async function execTty(
   };
 }
 
+export const BASELINE_AUTHOR = { name: 'CodeSpar', email: 'baseline@codespar.local' } as const;
+
+/** Untracked noise kept out of `git status` (same set the file tree hides, minus `.git`). */
+const BASELINE_EXCLUDES = [
+  'node_modules/',
+  '__pycache__/',
+  '.pytest_cache/',
+  '.mypy_cache/',
+  '.ruff_cache/',
+  '.venv/',
+  'venv/',
+  'dist/',
+  'build/',
+  'coverage/',
+  '.next/',
+  '.vite/',
+];
+
+/**
+ * Turns the freshly copied /workspace into a git repo with exactly one commit, `baseline`, of the
+ * public workspace (the bind mount, i.e. a copy of the problem's `workspace/` only). Runs inside
+ * the session container as the host uid, right after start. The identity is written to the repo
+ * config so the candidate can commit too. On any failure the half-made `.git` is removed: the
+ * session then simply has no repo.
+ */
+export const GIT_BASELINE_SCRIPT = [
+  'command -v git >/dev/null 2>&1 || { echo "git is not installed in this image" >&2; exit 127; }',
+  '[ ! -e .git ] || { echo "/workspace/.git already exists" >&2; exit 1; }',
+  // `&&` chain, not `set -e`: errexit is ignored on the left of `||`.
+  [
+    'git -c init.defaultBranch=main init -q',
+    `git config user.name '${BASELINE_AUTHOR.name}'`,
+    `git config user.email '${BASELINE_AUTHOR.email}'`,
+    'git config commit.gpgsign false',
+    'mkdir -p .git/info',
+    `printf '%s\\n' ${BASELINE_EXCLUDES.join(' ')} >> .git/info/exclude`,
+    'git add -A',
+    'git commit -q --no-verify --allow-empty -m baseline',
+  ].join(' && ') + ' || { rm -rf .git; exit 1; }',
+].join('\n');
+
 export function newRunId(): string {
   return randomBytes(6).toString('hex');
 }
