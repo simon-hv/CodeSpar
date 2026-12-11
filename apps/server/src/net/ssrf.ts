@@ -2,10 +2,10 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { BlockList, isIP } from 'node:net';
 
 /**
- * SSRF guard: the server runs on Simon's LAN (and tailnet), so outbound page fetches must only
- * reach public internet addresses. Checks happen on the *resolved* IPs, inside the socket's
- * DNS lookup, so the address that is checked is the address that is connected to (no DNS
- * rebinding window).
+ * SSRF guard: the server may run on a LAN (or a VPN such as a tailnet), so outbound page
+ * fetches must only reach public internet addresses. Checks happen on the *resolved* IPs,
+ * inside the socket's DNS lookup, so the address that is checked is the address that is
+ * connected to (no DNS rebinding window).
  */
 
 export class UnsafeAddressError extends Error {

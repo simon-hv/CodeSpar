@@ -11,13 +11,15 @@ import {
   SessionResponse,
   type SessionWsMessage,
   type TerminalServerMessage,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { dockerAvailable } from '../problems/docker.js';
 import { defaultProblemRoots } from '../problems/loader.js';
 import {
   INSTANCE_LABEL,
+  LEGACY_INSTANCE_LABEL,
+  LEGACY_SESSION_LABEL,
   LIMITS,
   SCRATCH_TMPFS,
   SESSION_LABEL,
@@ -55,7 +57,7 @@ describe.skipIf(!enabled)('session runner (docker)', () => {
   const roots = () => [{ dir: path.join(tmp, 'problems'), source: 'seed' as const }];
 
   beforeAll(async () => {
-    tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-sessions-docker-'));
+    tmp = await mkdtemp(path.join(tmpdir(), 'codespar-sessions-docker-'));
     dataDir = path.join(tmp, 'data');
     await writeSessionFixture(path.join(tmp, 'problems'), 'docker-fixture', {
       run: 'echo started; sleep 300',
@@ -105,14 +107,14 @@ describe.skipIf(!enabled)('session runner (docker)', () => {
     const info = JSON.parse(docker('inspect', containerName(id)))[0];
     expect(info.State.Running).toBe(true);
     expect(info.Config.Labels).toMatchObject({
-      'mock-coding.dev': '1',
+      'codespar.dev': '1',
       [SESSION_LABEL]: id,
       [INSTANCE_LABEL]: app.sessions.instance,
     });
     expect(info.Config.User).not.toMatch(/^(0|root)(:|$)/);
     expect(info.HostConfig.NetworkMode).toBe('none');
     // Requested in every case; enforced only where the kernel has the memory cgroup (not on the
-    // Pi's default cmdline, where Docker drops it and reports MemoryLimit=false).
+    // default Raspberry Pi OS cmdline, where Docker drops it and reports MemoryLimit=false).
     if ((await unsupportedLimits()).includes('memory')) expect(info.HostConfig.Memory).toBe(0);
     else expect(info.HostConfig.Memory).toBe(LIMITS.memoryBytes);
     expect(info.HostConfig.NanoCpus).toBeGreaterThan(0);
@@ -386,6 +388,38 @@ describe.skipIf(!enabled)('session runner (docker)', () => {
     await fresh.close();
     await crashed.close(); // container already gone: must not throw
   }, 300_000);
+
+  it('also reaps containers labelled before the CodeSpar rename (mock-coding.*)', async () => {
+    const fresh = new SessionManager({ dataDir, problemRoots: roots() });
+    const legacy = (instance: string, sessionId: string) =>
+      docker(
+        'run',
+        '-d',
+        '--label',
+        `${LEGACY_SESSION_LABEL}=${sessionId}`,
+        '--label',
+        `${LEGACY_INSTANCE_LABEL}=${instance}`,
+        '--label',
+        'codespar.dev=1',
+        '--network',
+        'none',
+        'alpine:latest',
+        'sleep',
+        '300',
+      );
+    const ours = legacy(fresh.instance, 'legacy-ours');
+    const theirs = legacy('someone-else', 'legacy-theirs');
+    try {
+      const reaped = await fresh.reapOrphans();
+      expect(reaped.containers).toBeGreaterThanOrEqual(1);
+      expect(docker('ps', '-aq', '--no-trunc', '--filter', `id=${ours}`)).toBe('');
+      expect(docker('ps', '-aq', '--no-trunc', '--filter', `id=${theirs}`)).not.toBe('');
+    } finally {
+      // `ours` is normally gone already: ignore "No such container".
+      execFileSync('docker', ['rm', '-f', ours, theirs], { stdio: 'ignore' });
+      await fresh.close();
+    }
+  }, 300_000);
 });
 
 /**
@@ -398,7 +432,7 @@ describe.skipIf(!enabled)('seed problems run in session containers (docker)', ()
   let manager: SessionManager;
 
   beforeAll(async () => {
-    tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-seeds-docker-'));
+    tmp = await mkdtemp(path.join(tmpdir(), 'codespar-seeds-docker-'));
     manager = new SessionManager({
       dataDir: path.join(tmp, 'data'),
       problemRoots: defaultProblemRoots().filter((r) => r.source === 'seed'),

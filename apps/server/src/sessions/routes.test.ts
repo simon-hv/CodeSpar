@@ -18,8 +18,8 @@ import {
   type SessionEvent,
   type SessionWsMessage,
   type TerminalServerMessage,
-} from '@mock-coding/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+} from '@codespar/shared';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../app.js';
 import { readEvents } from './eventLog.js';
 import { isAllowedOrigin } from './origin.js';
@@ -31,10 +31,12 @@ let backend: ReturnType<typeof fakeBackend>;
 let dataDir: string;
 
 beforeAll(async () => {
-  tmp = await mkdtemp(path.join(tmpdir(), 'mock-coding-sessions-'));
+  tmp = await mkdtemp(path.join(tmpdir(), 'codespar-sessions-'));
   dataDir = path.join(tmp, 'data');
   await writeSessionFixture(path.join(tmp, 'problems'), 'fixture-py');
   backend = fakeBackend();
+  // A deployment behind a reverse proxy lists its public hostname (read when routes register).
+  vi.stubEnv('CODESPAR_ALLOWED_HOSTS', 'codespar.example.com');
   app = await buildApp(
     {},
     {
@@ -59,6 +61,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app.close();
+  vi.unstubAllEnvs();
   await rm(tmp, { recursive: true, force: true });
 });
 
@@ -457,7 +460,7 @@ describe('sessions API (fake container backend)', () => {
       },
     });
     expect(upgrade.statusCode).toBe(403);
-    for (const origin of ['http://localhost:31411', 'https://mock-coding.lab.simon-hv.dev']) {
+    for (const origin of ['http://localhost:31411', 'https://codespar.example.com']) {
       const ok = await app.inject({
         method: 'GET',
         url: `/api/sessions/${id}/files`,
@@ -466,7 +469,7 @@ describe('sessions API (fake container backend)', () => {
       expect(ok.statusCode, origin).toBe(200);
     }
     expect(isAllowedOrigin('null')).toBe(false);
-    expect(isAllowedOrigin('https://mock-coding.lab.simon-hv.dev.evil.example')).toBe(false);
+    expect(isAllowedOrigin('https://codespar.example.com.evil.example')).toBe(false);
     expect(isAllowedOrigin(undefined)).toBe(true);
   });
 

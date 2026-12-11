@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { GenerateEvent } from '@mock-coding/shared';
+import { GenerateEvent } from '@codespar/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fetchPage, FetchPageError, type FetchedPage, type Transport } from '../net/fetcher.js';
 import type { ValidationReport } from '../problems/validate.js';
@@ -72,8 +72,8 @@ describe('company research helpers', () => {
     expect(hostMatchesCompany(u('https://acme-pay.io'), 'Acme Pay')).toBe(true);
     expect(hostMatchesCompany(u('https://acme.com'), 'Acme Pay')).toBe(true);
     expect(hostMatchesCompany(u('https://paypal.com'), 'Acme Pay')).toBe(false);
-    expect(hostMatchesCompany(u('https://qonto.com/en'), 'Qonto')).toBe(true);
-    expect(hostMatchesCompany(u('https://quontoo.com'), 'Qonto SA')).toBe(false);
+    expect(hostMatchesCompany(u('https://initech.com/en'), 'Initech')).toBe(true);
+    expect(hostMatchesCompany(u('https://initeech.com'), 'Initech SA')).toBe(false);
   });
 
   it('finds homepage candidates in the analysis, the offer text and a company offer URL', () => {

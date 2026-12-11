@@ -7,7 +7,7 @@ import {
   type DebriefModelOutput,
   type DebriefReport as DebriefReportType,
   type PublicDebriefReport,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { loadSettings, resolveModel, settingsStatus } from '../settings.js';
 import { readBrief } from '../problems/loader.js';
 import {

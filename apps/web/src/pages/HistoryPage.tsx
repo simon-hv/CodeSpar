@@ -1,4 +1,4 @@
-import type { SessionInfo } from '@mock-coding/shared';
+import type { SessionInfo } from '@codespar/shared';
 import { useQuery } from '@tanstack/react-query';
 import { TopBar } from '../components/TopBar';
 import { api } from '../lib/api';

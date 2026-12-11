@@ -40,7 +40,7 @@ describe('token usage helpers', () => {
   });
 
   it('appends one private line per request to usage.jsonl', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'mock-coding-usage-'));
+    const dir = await mkdtemp(path.join(tmpdir(), 'codespar-usage-'));
     try {
       const logged: object[] = [];
       const logger = { info: (obj: object) => logged.push(obj) };

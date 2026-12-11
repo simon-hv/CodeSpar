@@ -1,4 +1,4 @@
-import type { FileEntry } from '@mock-coding/shared';
+import type { FileEntry } from '@codespar/shared';
 
 /**
  * Which workspace files are loaded as background Monaco models so go-to-definition can cross

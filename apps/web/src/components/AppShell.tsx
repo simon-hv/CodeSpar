@@ -162,7 +162,15 @@ export function AppShell({ section, crumb, actions, status, children }: AppShell
       </div>
 
       <footer className="flex h-[22px] shrink-0 items-center gap-4 bg-ide-accent px-2.5 text-xs text-white">
-        <span>CodeSpar</span>
+        <a
+          href="https://github.com/simon-hv/CodeSpar"
+          target="_blank"
+          rel="noreferrer"
+          className="text-white hover:underline"
+          title="CodeSpar on GitHub"
+        >
+          CodeSpar
+        </a>
         {running.length > 0 && running[0] && (
           <Link to={`/session/${running[0].id}`} className="text-white hover:underline">
             {running.length} session{running.length > 1 ? 's' : ''} running

@@ -8,7 +8,7 @@ import {
   type GenerateJobSummary,
   type GenerateRequest,
   type GeneratorLanguage,
-} from '@mock-coding/shared';
+} from '@codespar/shared';
 import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { AppShell, Link } from '../components/AppShell';
 import { ui } from '../components/buttonStyles';
@@ -668,7 +668,7 @@ function ProgressView({
   );
 }
 
-/** Readable source label: `qonto.com/en/blog` (search pages: `web search`). */
+/** Readable source label: `example.com/en/blog` (search pages: `web search`). */
 function sourceLabel(raw: string): string {
   try {
     const u = new URL(raw);

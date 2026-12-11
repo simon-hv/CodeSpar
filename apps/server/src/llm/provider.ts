@@ -1,4 +1,4 @@
-import type { Settings } from '@mock-coding/shared';
+import type { Settings } from '@codespar/shared';
 import { resolveModel } from '../settings.js';
 
 /**

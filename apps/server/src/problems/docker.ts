@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { LoadedProblem } from './loader.js';
 
 /** Every Docker object we create carries this label (AGENTS.md). */
-export const DEV_LABEL = 'mock-coding.dev=1';
+export const DEV_LABEL = 'codespar.dev=1';
 
 export interface DockerResult {
   code: number;
@@ -69,7 +69,7 @@ export const GIT_INSTALL_STEP =
   'if command -v apt-get >/dev/null 2>&1; then ' +
   'apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*; ' +
   'elif command -v apk >/dev/null 2>&1; then apk add --no-cache git; ' +
-  'else echo "mock-coding: cannot install git in this image" >&2; exit 1; fi; }';
+  'else echo "codespar: cannot install git in this image" >&2; exit 1; fi; }';
 
 /** Dockerfile used to build the problem image. Build context is ALWAYS `workspace/`. */
 export async function problemDockerfile(problem: LoadedProblem): Promise<string> {
@@ -78,7 +78,7 @@ export async function problemDockerfile(problem: LoadedProblem): Promise<string>
     // Appended to the final stage. USER root is only for the install: sessions and validation
     // always run as the host uid (`--user`), whatever the image's USER.
     const custom = await readFile(path.join(problem.dir, runtime.dockerfile), 'utf8');
-    return `${custom.trimEnd()}\n\n# Added by mock-coding: git for the workspace baseline.\nUSER root\n${GIT_INSTALL_STEP}\n`;
+    return `${custom.trimEnd()}\n\n# Added by CodeSpar: git for the workspace baseline.\nUSER root\n${GIT_INSTALL_STEP}\n`;
   }
   const lines = [
     `FROM ${runtime.image}`,
@@ -103,7 +103,7 @@ async function hashTree(dir: string, hash: ReturnType<typeof createHash>, rel = 
 export async function problemImageTag(problem: LoadedProblem): Promise<string> {
   const hash = createHash('sha256').update(await problemDockerfile(problem));
   await hashTree(path.join(problem.dir, 'workspace'), hash);
-  return `mock-coding-problem/${problem.manifest.id}:${hash.digest('hex').slice(0, 16)}`;
+  return `codespar-problem/${problem.manifest.id}:${hash.digest('hex').slice(0, 16)}`;
 }
 
 /**
@@ -139,7 +139,7 @@ export interface RunInContainerOptions {
  * non-root (host uid so files stay removable), labelled, always removed.
  */
 export async function runInContainer(opts: RunInContainerOptions): Promise<DockerResult> {
-  const name = `mock-coding-validate-${randomBytes(6).toString('hex')}`;
+  const name = `codespar-validate-${randomBytes(6).toString('hex')}`;
   const uid = process.getuid?.() ?? 1000;
   const gid = process.getgid?.() ?? 1000;
   const remove = async () => {
@@ -155,7 +155,7 @@ export async function runInContainer(opts: RunInContainerOptions): Promise<Docke
         '--label',
         DEV_LABEL,
         '--label',
-        'mock-coding.validate=1',
+        'codespar.validate=1',
         '--network',
         opts.network ?? 'none',
         '--memory',

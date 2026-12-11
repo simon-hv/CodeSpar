@@ -1,4 +1,4 @@
-# mock-coding — spec v1
+# CodeSpar — spec v1
 
 A web app to practise **AI-assisted live-coding interviews**: a small project with planted
 bugs plus a small feature to add, solved in an IDE-like UI with an AI agent, while a hidden
@@ -6,8 +6,10 @@ bugs plus a small feature to add, solved in an IDE-like UI with an AI agent, whi
 writes a graded debrief at the end. Problems are reusable packages in any language, and can be
 generated from a job offer.
 
-Single user (Simon), hosted on his Raspberry Pi 5 (arm64, 8 GB, 16 KB page kernel), reached
-over Tailscale at `https://mock-coding.lab.simon-hv.dev` (Launchpad router → NPM wildcard).
+Single user, self-hosted: runs on the user's machine or a small home server (arm64 and x86_64;
+it is developed on a Raspberry Pi 5, 8 GB, 16 KB page kernel). Localhost only by default; it
+can be exposed on a LAN/VPN or behind a reverse proxy by listing the hostname in
+`CODESPAR_ALLOWED_HOSTS` (§9). No authentication.
 
 ## 1. Layout
 
@@ -36,14 +38,15 @@ All panes resizable (react-resizable-panels). Desktop only (it is an IDE); no mo
     session events, API payloads).
 - Tests: vitest (unit), plus server integration tests that hit a real Docker daemon
   (tagged, skippable when Docker is absent).
-- Ports (Launchpad block 314xx): web `31411`, server `31412`.
+- Ports: web `31411`, server `31412` (`WEB_PORT`, `SERVER_PORT`). Both bind to `127.0.0.1` by
+  default (`WEB_HOST`, `SERVER_HOST`); the server stays on loopback behind the Vite proxy.
 - Data dir: `data/` at repo root (gitignored) — `data/sessions/<id>/`, `data/problems/`
   (generated problems), `data/settings.json` (mode 600).
 
 ## 3. Problem package
 
 A problem is a folder. Seed problems live in `problems/<slug>/` (committed); generated ones in
-`data/problems/<slug>/` (gitignored so Simon does not spoil them by browsing the repo).
+`data/problems/<slug>/` (gitignored so the user does not spoil them by browsing the repo).
 
 ```
 <slug>/
@@ -107,7 +110,8 @@ Rules:
 - `POST /api/sessions {problemId}` → copies `workspace/` into `data/sessions/<id>/workspace`,
   builds (cached) the problem image, starts one container: workspace bind-mounted at
   `/workspace`, `--network none` (unless the manifest says otherwise), memory/CPU/pids limits,
-  non-root user, label `mock-coding.session=<id>`. Hidden files are never mounted.
+  non-root user, label `codespar.session=<id>`. Hidden files are never mounted. Orphan reaping
+  also removes containers with the pre-rename labels `mock-coding.session`/`mock-coding.instance`.
 - Git baseline: every problem image gets git at build time (`GIT_INSTALL_STEP` in
   `problems/docker.ts`: apt `--no-install-recommends` + lists cleaned, or `apk --no-cache`; put
   before the workspace `COPY`, appended after `USER root` to a custom Dockerfile). The step is
@@ -176,7 +180,7 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   generator — `apps/server/src/{agent,coach,llm}/provider.ts`):
   - **Claude subscription** (default) via the Claude Agent SDK
     (`@anthropic-ai/claude-agent-sdk`), using the `claude` CLI login already present on the
-    Pi. Built-in SDK tools are disabled; our tools are exposed through an in-process MCP
+    host. Built-in SDK tools are disabled; our tools are exposed through an in-process MCP
     server so the agent only touches the session container.
   - **Anthropic API key** (Messages API, streaming, tool use).
   - **OpenRouter** (OpenAI-compatible `/api/v1/chat/completions`, streamed, function tools).
@@ -292,8 +296,8 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
     `cacheReadInputTokens`, `costUsd` when reported — list price, not what a subscription
     bills) and extras (tool calls + output chars, open file reused, guard attempts). The same
     line is logged as `llm usage (agent|coach)` in the server log.
-- Connection resilience (`/ws/sessions/:id/agent`): the path goes through NPM (nginx,
-  `proxy_read_timeout` 90 s) and the Launchpad router, so idle sockets must carry traffic.
+- Connection resilience (`/ws/sessions/:id/agent`): the path may go through reverse
+  proxies (e.g. nginx, default `proxy_read_timeout` 60–90 s), so idle sockets must carry traffic.
   - Heartbeat: the server sends a WebSocket ping frame on every socket (agent, terminal,
     session events) every 25 s and terminates peers that miss a pong; the agent client also
     sends `{type:'ping'}` every 20 s (server answers `pong`) and replaces a socket that has
@@ -425,8 +429,16 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
 
 ## 9. Security
 
-- Tailnet-only app, single user; still: no host shell (the terminal is a container exec),
-  container limits, offline containers, path-safe file API, secrets server-side only.
+- Single user, no auth: keep it on localhost or a private network/VPN. Still: no host shell
+  (the terminal is a container exec), container limits, offline containers, path-safe file API,
+  secrets server-side only.
+- Host allow-list: `CODESPAR_ALLOWED_HOSTS` (comma-separated hostnames; `host:port` and full
+  origins are reduced to the hostname; wildcards are ignored) is read by both the Vite dev server
+  (`server.allowedHosts`, DNS-rebinding guard) and the API's Origin check
+  (`apps/server/src/sessions/origin.ts`, cross-site WebSocket hijacking guard on the session,
+  agent, coach, debrief and settings HTTP/WS routes). Loopback (`localhost`, `127.0.0.1`,
+  `[::1]`) is always allowed; matching is exact on the hostname. Requests without an Origin
+  header (CLI tools) are allowed. Parser: `packages/shared/src/allowedHosts.ts`.
 - Never read or print dotenv files (agent hook blocks it). Settings live in `data/settings.json`
   (mode 600, atomic writes); API keys never leave the server except in the provider's
   auth header (no echo in responses, logs or error messages). The settings API has the same

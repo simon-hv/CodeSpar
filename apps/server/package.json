@@ -1,7 +1,8 @@
 {
-  "name": "@mock-coding/server",
+  "name": "@codespar/server",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -14,7 +15,7 @@
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",
     "@anthropic-ai/sdk": "^1.18.0",
     "@fastify/websocket": "^11.3.8",
-    "@mock-coding/shared": "workspace:*",
+    "@codespar/shared": "workspace:*",
     "diff": "^8.0.4",
     "dockerode": "^4.0.12",
     "fastify": "^5.12.8",

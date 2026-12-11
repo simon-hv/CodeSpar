@@ -1,5 +1,5 @@
 import websocket from '@fastify/websocket';
-import { HealthResponse } from '@mock-coding/shared';
+import { HealthResponse } from '@codespar/shared';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import { GeneratorJobs } from './generator/jobs.js';
 import { generatorRoutes } from './generator/routes.js';

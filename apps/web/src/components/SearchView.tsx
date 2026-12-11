@@ -1,4 +1,4 @@
-import type { SearchMatch, SearchResponse } from '@mock-coding/shared';
+import type { SearchMatch, SearchResponse } from '@codespar/shared';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PaneHeader } from './PaneHeader';
 

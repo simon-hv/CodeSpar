@@ -1,4 +1,4 @@
-import { HealthResponse } from '@mock-coding/shared';
+import { HealthResponse } from '@codespar/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 
