@@ -1,7 +1,6 @@
 [project]
-name = "expense-claims"
-version = "2.3.0"
-description = "Expense claims processing: FX conversion and travel policy"
+name = "expense-claims-py"
+version = "1.0.0"
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]

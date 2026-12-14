@@ -1,6 +1,6 @@
 {
-  "name": "billing-service",
-  "version": "1.4.0",
+  "name": "subscription-billing-ts",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {

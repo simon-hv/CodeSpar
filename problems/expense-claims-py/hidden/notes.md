@@ -1,48 +1,132 @@
-# Interviewer notes — expense-claims-py
+# Interviewer notes: Fernline Claim Policy Engine (Daily Caps & FX)
 
 ## Intent
+This exercise tests whether a candidate, working with an AI agent, can:
+1. Debug from a red test by reasoning about **what the data means** (an FX rate convention) rather than patching numbers until the test passes.
+2. Debug from a **ticket with no failing test**: reproduce a timezone edge case, write the test first, then fix it.
+3. Extend a stateful allocation algorithm (weekly caps on top of daily caps) cleanly, with the invariants intact and correct ISO-week bucketing.
 
-A small but real data-processing job (≈ 750 LOC incl. tests): Decimal money, async I/O with
-a cache, a policy engine and a CLI. Two red tests point at two bugs; the third bug only shows
-up through the vendor ticket (or by running the CLI, which prints the FX call count). The
-feature is precisely specified and has an interesting edge (threshold split + ordering).
+The repo is small (one engine, one FX module, one models module). Orientation should take about 5 minutes.
 
-## The three bugs
+## Expected order and timing (60 min)
+| Phase | Target |
+|---|---|
+| Read brief/README, run `pytest`, run the CLI | 0–5 min |
+| Task 1: FX direction | 5–17 min |
+| Task 2: local-day bucketing | 17–30 min |
+| Task 3: weekly caps | 30–55 min |
+| Summary / wrap-up | 55–60 min |
 
-1. **`round()` on Decimal is half-even** (`expenses/money.py`, wrong assumption about an
-   API) — the README and docstring say half-up; `round(Decimal("9.225"), 2)` gives `9.22`.
-   Red tests: `test_convert`, `test_converts_with_the_rate_of_the_expense_day`.
-   Good: notices `test_round_money_rounds_to_the_cent` passes (no tie case), computes the
-   exact product, uses `quantize(CENT, ROUND_HALF_UP)`, adds tie cases. Trap: switching to
-   float, or adding a tiny epsilon.
-2. **Meal cap per expense** (`expenses/policy.py`, logic) — `min(amount, 60)` per meal
-   instead of a per-(employee, day) running allowance. Red test with two meals.
-   Good: a dict keyed by (employee_id, date), rejected meals don't consume, keeps (date, id)
-   ordering. Trap: summing all meals of the day and capping only the last one regardless of
-   order; forgetting the employee in the key (fine inside `process_claim`, wrong if the
-   policy is ever run on a batch).
-3. **FX cache stampede** (`expenses/rates.py`, async race) — check, await, then set: every
-   concurrent request for the same key misses. `process_batch` gathers all claims, so the
-   sample batch makes 8 calls for 5 distinct pairs. Visible tests are sequential and pass.
-   Good: reproduces with `asyncio.gather` first; caches the in-flight future/task (or a
-   per-key `asyncio.Lock`); does not cache failures; mentions cancellation (`shield`).
-   Trap: a single global lock (serializes all lookups — works but kills concurrency; ok if
-   the candidate says so), or caching exceptions forever.
+A strong candidate finishes Tasks 1–2 in about 25 minutes and has a working, tested Task 3. A solid candidate finishes 1–2 and has a partial Task 3 with an honest summary. Do not penalise unfinished stretch work.
 
-## Feature: mileage
+---
 
-Spec in the brief. Hidden tests: rates per vehicle, rounding (12.5 km bicycle = 1.875 →
-1.88), threshold split (ytd 4,900 + 250 km car = 45 + 45 = 90.00), ytd beyond threshold,
-ordering by (date, id) across trips, bicycles don't count toward the car threshold, invalid
-rows rejected, no FX calls, mixing with normal expenses, case-insensitive vehicle.
-Good: parsing branch for mileage + pure pricing function with its own tests, the receipt
-rule bypassed for mileage explicitly. Trap: sending mileage through FX with currency EUR
-(works, but then the receipt rule rejects trips above 25 EUR), float maths, ytd not
-accumulated within the claim.
+## Task 1: FX rate direction inverted (`fx-rate-direction-inverted`)
 
-## What good looks like (process)
+**Where:** `expense_policy/fx.py`, `FxRateTable.convert`.
 
-- Runs `pytest` and `python -m expenses` before touching code; reads README policy.
-- Uses the agent to explain unfamiliar bits (Decimal contexts, asyncio futures), then checks.
-- Writes the failing concurrency test before fixing the cache.
-- Reviews diffs: rejects agent changes to unrelated modules or to test expectations.
+**Cause:** Rates follow the ECB convention: the value is the number of units of the foreign currency per 1 EUR. The module docstring and `"base": "EUR"` in `fx_rates.json` both say so. `convert()` uses each rate as if it were EUR per unit. It multiplies when converting into EUR and divides when converting out of EUR. Cross conversions (USD→GBP) are inverted on both legs.
+
+**Fix (a few lines):**
+```python
+eur = amount / self.rate_for(from_ccy, on)
+result = eur * self.rate_for(to_ccy, on)
+return to_money(result)
+```
+(EUR has an identity rate of 1, so EUR legs keep working.) Rounding should happen **once at the end**, not after the intermediate EUR leg.
+
+**Check by hand:** 110 USD at USD=1.1000 → 110 / 1.1 = 100.00 EUR. For a GBP company, convert from USD to EUR, then multiply by the GBP rate.
+
+**Traps:**
+- "Fixing" it by inverting the numbers in `fx_rates.json` or in the loader. This makes the data disagree with the documented ECB feed and with any real ingest. It is a weak answer even if tests pass.
+- Editing the test expectation to 121.00.
+- Fixing only the into-EUR path so that the visible test passes while cross conversions stay wrong. Hidden tests cover USD→GBP and SEK/PLN.
+- Quantizing the intermediate EUR amount, which causes 1-cent drift on cross conversions.
+
+**Good debugging:** opens `fx_rates.json` and the docstring to establish the convention, works through the 110 USD example by hand, then checks the cross-currency formula. Adds a cross-currency test (e.g. USD into a GBP company) and a SEK/PLN case.
+
+---
+
+## Task 2: Daily cap bucketed by UTC day (`daily-cap-bucketed-by-utc-day`)
+
+**Where:** `expense_policy/engine.py`, `_expense_day` (used for **both** cap bucketing and the FX lookup date).
+
+**Cause:** `spent_at.astimezone(timezone.utc).date()` turns a local timestamp into a UTC date. A receipt at 01:30 +02:00 on 3 March becomes 23:30 UTC on 2 March, so it lands in the 2 March cap bucket and uses the 2 March rate.
+
+**Fix:** `return spent_at.date()`. The value is offset-aware, so `.date()` gives the local calendar date of the receipt.
+
+**Traps:**
+- `spent_at.astimezone().date()` with no argument converts to the **server's** local timezone. It is still wrong, and it is non-deterministic across machines.
+- Fixing the cap bucket with a separate expression but leaving the FX lookup on the UTC date. Hidden tests check the rate used for a line just after local midnight.
+- Using naive datetimes in the new test, or only testing at +00:00, where the bug is invisible.
+- Hard-coding Europe/Helsinki or adding `zoneinfo`/pytz logic. The offset is already on the timestamp.
+
+**Good debugging:** writes the failing test first: a dinner on 2 March at 20:00 +02:00 that fills the cap, then a breakfast on 3 March at 01:30 +02:00. Prints the day the engine computes, then makes the one-line fix and sees both cap and FX behaviour change. Bonus: notices that the same helper will feed the weekly bucketing in Task 3. Without this fix, a Monday 00:30 +02:00 line falls into the previous ISO week.
+
+---
+
+## Task 3: Weekly caps (feature)
+
+**What a good implementation looks like:**
+- **models.py**: `weekly_caps: dict[str, Decimal] = field(default_factory=dict)` placed **last**, so positional construction still works. Policy is a frozen dataclass, so a literal `= {}` default raises `ValueError` at import. This is a common AI-generated mistake and a good thing to watch for. `from_dict` reads `data.get("weekly_caps", {})` and converts each value with `Decimal(str)`.
+- **engine.py**: in the existing chronological loop, after the daily-cap step:
+  ```python
+  week = day.isocalendar()[:2]          # (ISO year, ISO week)
+  wkey = (line.employee_id, line.category, week)
+  cap = policy.weekly_caps.get(line.category)
+  if cap is not None:
+      remaining = max(cap - weekly_granted[wkey], Decimal("0.00"))
+      if after_daily > remaining:
+          after_daily = remaining
+          reasons.append(WEEKLY_CAP_EXCEEDED)
+  weekly_granted[wkey] += after_daily
+  ```
+  The reason is appended after `daily_cap_exceeded`. `rejected = claimed - reimbursable`. Results are still returned in input order.
+- **Data**: `acme-eu` gets `"weekly_caps": {"meals": "150.00"}`. The CLI needs no changes beyond passing the reason through.
+- **Tests**: the Mon–Thu + next-Monday example; two employees in the same week; a category without a weekly cap is unchanged; a policy without the key is unchanged; JSON loading; a line reduced by both caps has both reasons in order.
+
+**Traps:**
+- Bucketing by `(date.year, week)` instead of the ISO year. 31 Dec 2026 and 1 Jan 2027 are both in ISO week 2026-W53. A tuple from `isocalendar()` handles this.
+- Counting **claimed** instead of **reimbursable** amounts toward the weekly total.
+- Applying the weekly cap before the daily cap, or adding `weekly_cap_exceeded` to lines that the weekly cap did not reduce. For example, a line that was already reduced to 0 by the daily cap, or that exactly uses up the remaining allowance, should not get it.
+- Rejected lines in uncovered categories are fine to skip (they grant 0), but they must not crash on a missing bucket.
+- A negative remaining allowance leaking into results.
+- Changing the CLI output format, which the hidden tests compare.
+
+**Hidden tests cover:** the brief's worked example, ISO year boundary, per-employee isolation, both-reason ordering, unchanged behaviour without weekly caps, `from_dict`/`load_policy` with and without the key, the bundled `acme-eu` value, the `claimed == reimbursable + rejected` invariant, and CLI reason output.
+
+---
+
+## Open questions: product manager answers
+1. **Validate weekly caps (uncovered category / lower than daily)?**
+   PM: "Don't reject the policy. A weekly cap below the daily cap is odd but legal, because the weekly cap simply wins. A cap on an uncovered category is harmless because those lines are rejected anyway. A warning would be nice later."
+   Acceptable answers: no validation, or a logged warning. Raising an error is acceptable only if the candidate states it as an assumption and it doesn't break loading of the bundled policies.
+2. **Extra weekly hint in the CLI?**
+   PM: "Not now. The reason code is enough for reviewers. Remaining allowance per week is a separate ticket."
+   Acceptable answer: no format change, with the idea proposed in the summary. Changing the format goes against an explicit acceptance criterion.
+
+---
+
+## Signals of AI usage
+
+**Strong:**
+- Asks the agent to explain the rate convention from the docstring and JSON before accepting a fix, then checks the result by hand (110 / 1.1).
+- Writes or asks for the failing Task 2 test **before** the fix, and reviews the proposed date expression, catching the bare `astimezone()` variant.
+- Catches the `= {}` frozen-dataclass default, or the calendar-year-vs-ISO-year bucketing, in proposed code.
+- Rejects any proposal that edits fixtures or test expectations to make things green.
+- Runs `pytest` and the CLI after each task. Keeps diffs small and in the existing style.
+- The summary is accurate about assumptions (open questions) and remaining risks.
+
+**Weak:**
+- Accepts large multi-file rewrites without reading them, or lets the agent restructure the engine.
+- Makes tests pass by inverting fixture rates or changing expected values.
+- Fixes Task 2 by adding timezone libraries or hard-coded offsets.
+- Has no new tests, or tests that only use midday +00:00 timestamps.
+- Cannot explain why the fix is correct when asked ("the AI said so").
+- Claims completion without running the suite.
+
+## Suggested probing questions
+- "What does 1.1000 in `fx_rates.json` mean, and how would a USD→GBP conversion work?"
+- "Which date does a receipt at 23:30 −05:00 belong to? Does your code agree?"
+- "Which ISO week contains 1 January 2027, and how does your weekly bucket key handle it?"
+- "Why sum reimbursable amounts rather than claimed amounts for the weekly allowance?"

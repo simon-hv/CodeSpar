@@ -1,304 +1,153 @@
-diff --git a/src/billing/discounts.ts b/src/billing/discounts.ts
-new file mode 100644
-index 0000000..0140680
---- /dev/null
-+++ b/src/billing/discounts.ts
-@@ -0,0 +1,22 @@
-+import type { Coupon } from '../coupons.ts';
-+import type { LineItem } from '../domain.ts';
-+import { formatCents, percentOf } from '../money.ts';
-+
-+/**
-+ * Discount line for an invoice subtotal (before VAT). Percent coupons round half-up to the
-+ * cent; fixed amounts are capped so the invoice never goes negative.
-+ */
-+export function discountLine(coupon: Coupon, subtotalCents: number): LineItem | null {
-+  if (subtotalCents <= 0) return null;
-+  const raw =
-+    coupon.percentOff !== undefined
-+      ? percentOf(subtotalCents, coupon.percentOff)
-+      : (coupon.amountOffCents ?? 0);
-+  const amount = Math.min(raw, subtotalCents);
-+  if (amount <= 0) return null;
-+  const label =
-+    coupon.percentOff !== undefined
-+      ? `${coupon.percentOff}% off`
-+      : `${formatCents(coupon.amountOffCents ?? 0)} off`;
-+  return { kind: 'discount', description: `Coupon ${coupon.code} (${label})`, amountCents: -amount };
-+}
-diff --git a/src/billing/renewals.ts b/src/billing/renewals.ts
-index 5bf412b..aee69d7 100644
---- a/src/billing/renewals.ts
-+++ b/src/billing/renewals.ts
-@@ -1,6 +1,8 @@
- import type { Invoice, Subscription } from '../domain.ts';
- import { addMonths } from '../dates.ts';
-+import { sumCents } from '../money.ts';
- import { getPlan } from '../plans.ts';
-+import { discountLine } from './discounts.ts';
- import { buildInvoice, subscriptionLine } from './invoices.ts';
- import type { BillingDeps } from './subscriptions.ts';
- 
-@@ -26,13 +28,19 @@ export async function runRenewals(deps: BillingDeps): Promise<Invoice[]> {
-       currentPeriodStart: periodStart,
-       currentPeriodEnd: periodEnd,
-     };
-+    const lines = [subscriptionLine(getPlan(subscription.planId), periodStart, periodEnd)];
-+    if (subscription.coupon) {
-+      const discount = discountLine(subscription.coupon, sumCents(lines.map((l) => l.amountCents)));
-+      if (discount) lines.push(discount);
-+      if (subscription.coupon.duration === 'once') delete renewed.coupon;
-+    }
-     const invoice = buildInvoice({
-       id: ids.next('inv'),
-       customer,
-       subscription: renewed,
-       periodStart,
-       periodEnd,
--      lines: [subscriptionLine(getPlan(subscription.planId), periodStart, periodEnd)],
-+      lines,
-       now,
-     });
- 
-diff --git a/src/billing/subscriptions.ts b/src/billing/subscriptions.ts
-index 8db82cc..2682e70 100644
---- a/src/billing/subscriptions.ts
-+++ b/src/billing/subscriptions.ts
-@@ -1,7 +1,8 @@
- import type { Clock } from '../clock.ts';
- import type { Invoice, PlanId, Subscription } from '../domain.ts';
- import { addMonths } from '../dates.ts';
--import { ConflictError, NotFoundError } from '../errors.ts';
-+import { findCoupon } from '../coupons.ts';
-+import { ConflictError, NotFoundError, UnprocessableError } from '../errors.ts';
- import type { IdGenerator } from '../ids.ts';
- import { getPlan } from '../plans.ts';
- import type { Store } from '../store.ts';
-@@ -101,6 +102,23 @@ export async function cancelSubscription(
-   return canceled;
- }
- 
-+/** Attaches a catalog coupon (replacing any current one) to an active subscription. */
-+export async function applyCoupon(
-+  deps: BillingDeps,
-+  subscriptionId: string,
-+  code: string,
-+): Promise<Subscription> {
-+  const subscription = await requireActive(deps.store, subscriptionId);
-+  const coupon = findCoupon(code);
-+  if (!coupon || (coupon.expiresAt && coupon.expiresAt.getTime() <= deps.clock.now().getTime())) {
-+    throw new UnprocessableError(`coupon ${code} is not valid`);
-+  }
-+  const { expiresAt: _expiresAt, ...applied } = coupon;
-+  const updated: Subscription = { ...subscription, coupon: applied };
-+  await deps.store.saveSubscription(updated);
-+  return updated;
-+}
-+
- export async function requireActive(store: Store, id: string): Promise<Subscription> {
-   const subscription = await store.getSubscription(id);
-   if (!subscription) throw new NotFoundError(`subscription ${id} not found`);
-diff --git a/src/dates.ts b/src/dates.ts
-index d87a996..ff2164c 100644
---- a/src/dates.ts
-+++ b/src/dates.ts
-@@ -25,8 +25,13 @@ export function daysInMonthUTC(year: number, monthIndex: number): number {
-  * shorter, the result is clamped to its last day: Jan 31 + 1 month = Feb 28 (or 29).
-  */
- export function addMonths(date: Date, months: number): Date {
-+  // setUTCMonth() keeps the day of month and overflows into the next month (Jan 31 + 1 ->
-+  // Mar 2), so land on day 1 of the target month first, then clamp the day.
-   const result = new Date(date.getTime());
-+  result.setUTCDate(1);
-   result.setUTCMonth(result.getUTCMonth() + months);
-+  const lastDay = daysInMonthUTC(result.getUTCFullYear(), result.getUTCMonth());
-+  result.setUTCDate(Math.min(date.getUTCDate(), lastDay));
-   return result;
- }
- 
 diff --git a/src/domain.ts b/src/domain.ts
-index 3777f62..1192b75 100644
+index 6df2291..c9d87bc 100644
 --- a/src/domain.ts
 +++ b/src/domain.ts
-@@ -1,3 +1,5 @@
-+import type { Coupon } from './coupons.ts';
-+
- export type PlanId = 'starter' | 'team' | 'business';
- 
- export interface Plan {
-@@ -26,9 +28,13 @@ export interface Subscription {
-   currentPeriodEnd: Date;
-   createdAt: Date;
-   canceledAt?: Date;
-+  /** Applied to the next renewal invoice(s); see Coupon.duration. */
-+  coupon?: AppliedCoupon;
+@@ -21,7 +21,7 @@ export interface AddOn {
+   quantity: number;
  }
  
--export type LineItemKind = 'subscription' | 'proration';
-+export type AppliedCoupon = Omit<Coupon, 'expiresAt'>;
-+
-+export type LineItemKind = 'subscription' | 'proration' | 'discount';
+-export type CouponDuration = 'once' | 'forever';
++export type CouponDuration = 'once' | 'forever' | 'repeating';
  
- export interface LineItem {
-   kind: LineItemKind;
-diff --git a/src/http/pagination.ts b/src/http/pagination.ts
-index 9ad3144..b8a4dc5 100644
---- a/src/http/pagination.ts
-+++ b/src/http/pagination.ts
-@@ -6,12 +6,14 @@ export interface Page<T> {
-   nextCursor: string | null;
+ export interface Coupon {
+   id: string;
+@@ -30,6 +30,8 @@ export interface Coupon {
+   percentOff?: number;
+   amountOffCents?: number;
+   duration: CouponDuration;
++  /** Number of renewal invoices that get the discount (duration 'repeating' only). */
++  durationInPeriods?: number;
+   /** First day on which the coupon can no longer be redeemed. */
+   expiresAt?: string;
+   maxRedemptions?: number;
+@@ -40,6 +42,8 @@ export interface Coupon {
+ export interface AppliedDiscount {
+   couponId: string;
+   redeemedOn: string;
++  /** Renewal invoices still to be discounted (repeating coupons only). */
++  periodsRemaining?: number;
  }
  
-+/** (createdAt, id) keyset: createdAt alone is not unique (a renewal run shares one instant). */
- interface CursorPayload {
-   createdAt: number;
-+  id: string;
- }
+ export type SubscriptionStatus = 'active' | 'past_due' | 'canceled';
+@@ -48,7 +52,7 @@ export interface Subscription {
+   id: string;
+   customerId: string;
+   planId: string;
+-  /** The day billing started. */
++  /** The day billing started. Every period boundary is derived from this day. */
+   anchorDate: string;
+   currentPeriod: Period;
+   status: SubscriptionStatus;
+diff --git a/src/invoicing.ts b/src/invoicing.ts
+index ee7329d..10f94c3 100644
+--- a/src/invoicing.ts
++++ b/src/invoicing.ts
+@@ -1,7 +1,7 @@
+ import { BillingError } from './domain.ts';
+ import type { AppliedDiscount, Coupon, Invoice, LineItem, Period, Plan, Subscription } from './domain.ts';
  
--export function encodeCursor(item: { createdAt: Date }): string {
--  const payload: CursorPayload = { createdAt: item.createdAt.getTime() };
-+export function encodeCursor(item: { id: string; createdAt: Date }): string {
-+  const payload: CursorPayload = { createdAt: item.createdAt.getTime(), id: item.id };
-   return Buffer.from(JSON.stringify(payload)).toString('base64url');
- }
+-const DURATIONS = ['once', 'forever'] as const;
++const DURATIONS = ['once', 'forever', 'repeating'] as const;
  
-@@ -21,7 +23,8 @@ export function decodeCursor(cursor: string): CursorPayload {
-     if (
-       typeof payload === 'object' &&
-       payload !== null &&
--      typeof (payload as CursorPayload).createdAt === 'number'
-+      typeof (payload as CursorPayload).createdAt === 'number' &&
-+      typeof (payload as CursorPayload).id === 'string'
-     ) {
-       return payload as CursorPayload;
-     }
-@@ -42,16 +45,25 @@ export function parseLimit(raw: string | null, fallback = 20): number {
-   return limit;
- }
+ const isPositiveInteger = (value: unknown): value is number => Number.isInteger(value) && (value as number) > 0;
  
--/** Keyset pagination over items already sorted oldest first. */
-+function compareKeys(a: CursorPayload, b: CursorPayload): number {
-+  return a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-+}
-+
-+const keyOf = (item: { id: string; createdAt: Date }): CursorPayload => ({
-+  createdAt: item.createdAt.getTime(),
-+  id: item.id,
-+});
-+
-+/** Keyset pagination, oldest first, ties broken by id. */
- export function paginate<T extends { id: string; createdAt: Date }>(
-   items: T[],
-   limit: number,
-   cursor: string | null,
- ): Page<T> {
--  let rest = items;
-+  let rest = [...items].sort((a, b) => compareKeys(keyOf(a), keyOf(b)));
-   if (cursor !== null) {
-     const after = decodeCursor(cursor);
--    rest = items.filter((item) => item.createdAt.getTime() > after.createdAt);
-+    rest = rest.filter((item) => compareKeys(keyOf(item), after) > 0);
+@@ -19,6 +19,9 @@ export function assertValidCoupon(coupon: Coupon): void {
+     fail('amountOffCents must be a positive integer');
    }
-   const data = rest.slice(0, limit);
-   const last = data.at(-1);
-diff --git a/src/http/routes.ts b/src/http/routes.ts
-index 8bb6edf..a8be0ba 100644
---- a/src/http/routes.ts
-+++ b/src/http/routes.ts
-@@ -1,5 +1,10 @@
- import { runRenewals } from '../billing/renewals.ts';
--import { cancelSubscription, changePlan, createSubscription } from '../billing/subscriptions.ts';
-+import {
-+  applyCoupon,
-+  cancelSubscription,
-+  changePlan,
-+  createSubscription,
-+} from '../billing/subscriptions.ts';
- import type { Clock } from '../clock.ts';
- import { BadRequestError, NotFoundError } from '../errors.ts';
- import type { IdGenerator } from '../ids.ts';
-@@ -63,6 +68,12 @@ export function buildRouter(deps: AppDeps): Router {
-     return { body: subscriptionView(await cancelSubscription(deps, params.id ?? '')) };
-   });
+   if (!DURATIONS.includes(coupon.duration)) fail(`unknown duration "${String(coupon.duration)}"`);
++  if (coupon.duration === 'repeating' && !isPositiveInteger(coupon.durationInPeriods)) {
++    fail('repeating coupons need a positive integer durationInPeriods');
++  }
+   if (coupon.maxRedemptions !== undefined && !isPositiveInteger(coupon.maxRedemptions)) {
+     fail('maxRedemptions must be a positive integer');
+   }
+@@ -36,11 +39,14 @@ export function assertCouponRedeemable(coupon: Coupon, today: string): void {
  
-+  router.add('POST', '/subscriptions/:id/coupon', async ({ params, body }) => {
-+    const code = field(body, 'code');
-+    if (typeof code !== 'string' || code.trim() === '') throw new BadRequestError('code is required');
-+    return { body: subscriptionView(await applyCoupon(deps, params.id ?? '', code)) };
-+  });
-+
-   router.add('GET', '/invoices', async ({ query }) => {
-     const limit = parseLimit(query.get('limit'));
-     const subscriptionId = query.get('subscriptionId');
-diff --git a/src/http/serialize.ts b/src/http/serialize.ts
-index 2fe34e1..0b21540 100644
---- a/src/http/serialize.ts
-+++ b/src/http/serialize.ts
-@@ -12,6 +12,14 @@ export function subscriptionView(s: Subscription) {
-     currentPeriodEnd: s.currentPeriodEnd.toISOString(),
-     createdAt: s.createdAt.toISOString(),
-     canceledAt: s.canceledAt?.toISOString() ?? null,
-+    coupon: s.coupon
-+      ? {
-+          code: s.coupon.code,
-+          duration: s.coupon.duration,
-+          percentOff: s.coupon.percentOff ?? null,
-+          amountOffCents: s.coupon.amountOffCents ?? null,
-+        }
-+      : null,
+ /** The discount attached to a subscription when a coupon is redeemed. */
+ export function startDiscount(coupon: Coupon, redeemedOn: string): AppliedDiscount {
+-  return { couponId: coupon.id, redeemedOn };
++  return coupon.duration === 'repeating'
++    ? { couponId: coupon.id, redeemedOn, periodsRemaining: coupon.durationInPeriods }
++    : { couponId: coupon.id, redeemedOn };
+ }
+ 
+ export function isDiscountActive(discount: AppliedDiscount | undefined, coupon: Coupon | undefined): boolean {
+-  return Boolean(discount && coupon && discount.couponId === coupon.id);
++  if (!discount || !coupon || discount.couponId !== coupon.id) return false;
++  return coupon.duration !== 'repeating' || (discount.periodsRemaining ?? 0) > 0;
+ }
+ 
+ // Bookkeeping after a renewal invoice applied the discount. Returns undefined
+@@ -51,6 +57,10 @@ export function consumeDiscount(discount: AppliedDiscount, coupon: Coupon): Appl
+       return discount;
+     case 'once':
+       return undefined;
++    case 'repeating': {
++      const periodsRemaining = (discount.periodsRemaining ?? 0) - 1;
++      return periodsRemaining > 0 ? { ...discount, periodsRemaining } : undefined;
++    }
+   }
+ }
+ 
+@@ -58,7 +68,7 @@ export function computeDiscountCents(subtotalCents: number, coupon: Coupon): num
+   if (subtotalCents <= 0) return 0;
+   const raw =
+     coupon.percentOff !== undefined
+-      ? Math.floor((subtotalCents * coupon.percentOff) / 100)
++      ? Math.floor((subtotalCents * coupon.percentOff + 50) / 100)
+       : (coupon.amountOffCents ?? 0);
+   // A discount can wipe out an invoice but never turn it into a credit.
+   return Math.min(raw, subtotalCents);
+diff --git a/src/periods.ts b/src/periods.ts
+index 495f3dd..4356828 100644
+--- a/src/periods.ts
++++ b/src/periods.ts
+@@ -49,11 +49,12 @@ export function addInterval(date: string, interval: Interval, count: number): st
+ 
+ /** The period that follows the subscription's current one. */
+ export function nextPeriod(subscription: Subscription): Period {
+-  const { currentPeriod } = subscription;
++  const { anchorDate, currentPeriod } = subscription;
+   // Periods are whole months or whole years, so the current period's length is the billing step.
+   const step = monthIndex(currentPeriod.end) - monthIndex(currentPeriod.start);
+   if (step <= 0) throw new RangeError(`Subscription ${subscription.id} has an empty current period`);
+-  return { start: currentPeriod.end, end: addMonths(currentPeriod.end, step) };
++  const elapsed = Math.round((monthIndex(currentPeriod.end) - monthIndex(anchorDate)) / step);
++  return { start: currentPeriod.end, end: addMonths(anchorDate, step * (elapsed + 1)) };
+ }
+ 
+ /** A period is due for renewal from its (exclusive) end date onwards. */
+diff --git a/src/store.ts b/src/store.ts
+index 59cc6c8..c4b9c7e 100644
+--- a/src/store.ts
++++ b/src/store.ts
+@@ -61,6 +61,7 @@ function parseCoupon(f: Fields, where: string): Coupon {
+     percentOff: optional(f, 'percentOff', num, where),
+     amountOffCents: optional(f, 'amountOffCents', num, where),
+     duration: text(f, 'duration', where) as CouponDuration,
++    durationInPeriods: optional(f, 'durationInPeriods', num, where),
+     expiresAt: optional(f, 'expiresAt', date, where),
+     maxRedemptions: optional(f, 'maxRedemptions', num, where),
+     timesRedeemed: optional(f, 'timesRedeemed', num, where) ?? 0,
+@@ -93,6 +94,7 @@ function parseSubscription(f: Fields, where: string): Subscription {
+     discount: d && {
+       couponId: text(d, 'couponId', `${where}.discount`),
+       redeemedOn: date(d, 'redeemedOn', `${where}.discount`),
++      periodsRemaining: optional(d, 'periodsRemaining', num, `${where}.discount`),
+     },
    };
  }
- 
-diff --git a/src/payments/charges.ts b/src/payments/charges.ts
-index db7fb03..a97d81f 100644
---- a/src/payments/charges.ts
-+++ b/src/payments/charges.ts
-@@ -13,6 +13,13 @@ export interface PaymentDeps {
-   ids: IdGenerator;
- }
- 
-+/**
-+ * Requests being processed, per store and idempotency key. The lookup-then-charge sequence
-+ * spans several awaits, so a concurrent duplicate must join the in-flight attempt instead of
-+ * starting its own. (With several instances this needs a unique constraint / row lock.)
-+ */
-+const inFlight = new WeakMap<Store, Map<string, Promise<Charge>>>();
-+
- /**
-  * Charges an open invoice. Idempotent: replaying a request with the same idempotency key
-  * returns the original charge and never charges the card again (clients retry on timeouts,
-@@ -22,6 +29,34 @@ export async function payInvoice(
-   deps: PaymentDeps,
-   invoiceId: string,
-   idempotencyKey: string,
-+): Promise<Charge> {
-+  let pending = inFlight.get(deps.store);
-+  if (!pending) {
-+    pending = new Map();
-+    inFlight.set(deps.store, pending);
-+  }
-+  const running = pending.get(idempotencyKey);
-+  if (running) {
-+    const charge = await running;
-+    if (charge.invoiceId !== invoiceId) {
-+      throw new ConflictError('idempotency key already used for another invoice');
+@@ -140,7 +142,12 @@ export class InMemoryStore {
+   #normalizeDiscount(subscriptionId: string, discount: AppliedDiscount): AppliedDiscount {
+     const coupon = this.#coupons.get(discount.couponId);
+     if (!coupon) throw invalid(`Subscription ${subscriptionId} references unknown coupon ${discount.couponId}`);
+-    return { couponId: discount.couponId, redeemedOn: discount.redeemedOn };
++    if (coupon.duration !== 'repeating') return { couponId: discount.couponId, redeemedOn: discount.redeemedOn };
++    const periodsRemaining = discount.periodsRemaining ?? coupon.durationInPeriods;
++    if (!Number.isInteger(periodsRemaining) || (periodsRemaining ?? 0) < 1) {
++      throw invalid(`Subscription ${subscriptionId} has an invalid periodsRemaining`);
 +    }
-+    return charge;
-+  }
-+
-+  const attempt = chargeOnce(deps, invoiceId, idempotencyKey);
-+  pending.set(idempotencyKey, attempt);
-+  try {
-+    return await attempt;
-+  } finally {
-+    pending.delete(idempotencyKey);
-+  }
-+}
-+
-+async function chargeOnce(
-+  deps: PaymentDeps,
-+  invoiceId: string,
-+  idempotencyKey: string,
- ): Promise<Charge> {
-   const { store, gateway, clock, ids } = deps;
++    return { ...discount, periodsRemaining };
+   }
  
+   getPlan(id: string): Plan | undefined {

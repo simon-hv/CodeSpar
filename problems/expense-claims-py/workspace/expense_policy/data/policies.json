@@ -1,0 +1,34 @@
+{
+  "policies": [
+    {
+      "company_id": "acme-eu",
+      "currency": "EUR",
+      "covered_categories": ["meals", "lodging", "per_diem", "transport"],
+      "daily_caps": {
+        "meals": "60.00",
+        "lodging": "180.00",
+        "per_diem": "45.00"
+      }
+    },
+    {
+      "company_id": "nordlys-fi",
+      "currency": "EUR",
+      "covered_categories": ["meals", "lodging", "per_diem", "transport", "entertainment"],
+      "daily_caps": {
+        "meals": "75.00",
+        "lodging": "220.00",
+        "per_diem": "51.00",
+        "entertainment": "100.00"
+      }
+    },
+    {
+      "company_id": "brightwell-uk",
+      "currency": "GBP",
+      "covered_categories": ["meals", "lodging", "transport"],
+      "daily_caps": {
+        "meals": "50.00",
+        "lodging": "160.00"
+      }
+    }
+  ]
+}

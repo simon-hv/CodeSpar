@@ -195,11 +195,16 @@ problem generated with the fixed gate (senior, 50 min): 16 / 647 / 24 (files ove
 First generations with the scaled target (60 min): mid TypeScript 8 / 636 / 14 (target 8–12,
 450–800) and senior Python 10 / 644 / 18 (target 10–15, 600–1,000), both valid in round 1.
 
+The seeds above were replaced on 2026-12-11 (kanban t_b1ee4162) by problems regenerated with
+`pnpm generate` (mid, 60 min, 2 bugs + 1 feature, ids kept): `expense-claims-py` 7 / 436 / 16
+(63-line brief) and `subscription-billing-ts` 11 / 877 / 18 (69-line brief, lockfile added).
+The descriptions in the previous paragraphs refer to the old seeds.
+
 | Dimension | Real rounds | Ours | Gap |
 |---|---|---|---|
 | Structure | 3–5 **ordered stages**, later ones optional/stretch; sometimes a mid-session change request | "Fix all bugs" + "one feature", all at once | **Major**: no stages, no stretch, no change request |
 | Bugs | 1 warm-up bug (AI rounds); 2–3 only in AI-free debug rounds | 2–4, count scales with difficulty | Too many for 45–60 min with a feature; difficulty knob is the wrong one |
-| Codebase size | "few hundred lines"; ~500 LOC / 7 modules for 75 min; big repos are dropped as too slow to explore | Scaled by seniority × duration (§5), e.g. mid/60 = 8–12 source + test files, 450–800 LOC; config counted separately | Closed (was 10–25 files / 500–1,500 LOC fixed). The `subscription-billing-ts` seed is still above every target |
+| Codebase size | "few hundred lines"; ~500 LOC / 7 modules for 75 min; big repos are dropped as too slow to explore | Scaled by seniority × duration (§5), e.g. mid/60 = 8–12 source + test files, 450–800 LOC; config counted separately | Closed (was 10–25 files / 500–1,500 LOC fixed). The seeds were regenerated to mid/60 size |
 | Core work | The feature or algorithm is the main event (Meta: 120+ lines, harder than LC medium) | Feature ≈ 15–25 min, bugs carry most of the weight | Bugs take most of the time instead of the feature |
 | Optimisation / scale stage | Common (Meta phase 3, Google pilot, Bakery stage 3), checked by tiered data or "touch count" tests | None (no perf bug kind, no perf stage) | Missing |
 | Ambiguity | Deliberate policy gaps that need clarifying questions or stated assumptions (Canva, Rippling, Ramp, Cerebras) | Brief must be "precise enough to implement and to be graded by tests" | Missing for mid+/senior; nobody answers clarifying questions |

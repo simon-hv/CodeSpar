@@ -256,12 +256,13 @@ workspace, brief, plus repair rounds when validation fails), so it uses far more
 
 ## Problems
 
-Two seed problems ship in `problems/`:
+Two seed problems ship in `problems/`. Both were produced with `pnpm generate` and then
+lightly edited by hand:
 
 | Problem                    | Language   | Difficulty | Duration |
 | -------------------------- | ---------- | ---------- | -------- |
-| `subscription-billing-ts`  | TypeScript | medium     | 50 min   |
-| `expense-claims-py`        | Python     | medium     | 50 min   |
+| `subscription-billing-ts`  | TypeScript | medium     | 60 min   |
+| `expense-claims-py`        | Python     | medium     | 60 min   |
 
 > **Spoiler warning:** each problem's `hidden/` folder holds the solution patch, the hidden
 > tests and the interviewer notes, and `problem.yaml` lists the bugs. If you want to practise
