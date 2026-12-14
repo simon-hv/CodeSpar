@@ -17,7 +17,7 @@ import {
 import { ProblemDesign } from './design.js';
 import { designPrompt, system } from './prompts.js';
 import { TEMPLATES } from './templates.js';
-import { ANALYSIS, BRIEF, DESIGN, FakeProvider, OFFER_TEXT } from './testFixtures.js';
+import { ANALYSIS, BRIEF, DESIGN, FakeProvider, fakeLockfile, OFFER_TEXT } from './testFixtures.js';
 
 const TS = ['.ts', '.js', '.mjs'];
 const PY = ['.py'];
@@ -205,6 +205,7 @@ describe('size target through the pipeline (fake provider)', () => {
       await generateProblem({
         offer: { text: OFFER_TEXT },
         research: false,
+        lockfile: fakeLockfile,
         provider,
         root,
         durationMinutes: 60,

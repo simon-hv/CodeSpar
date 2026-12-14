@@ -99,11 +99,12 @@ Rules:
 - Everything under `hidden/` and the `bugs`, `feature.acceptance` (beyond the brief),
   `rubric` fields stays server-side. The API exposes a `PublicProblem` projection only.
 - A problem is **valid** only if, in Docker: the visible tests run; at least one fails on the
-  pristine workspace; after `solution.patch` all visible + hidden tests pass. A `validate`
-  CLI checks this (also used by the generator).
-- Target: 2–4 bugs of varied kinds (logic, async/race, data/edge case, wrong assumption about
-  an API) + one feature, solvable in 45–60 min by a senior with an agent; codebase small
-  enough to get oriented in ~5 minutes (size scaled by seniority × duration, see §8 "Size
+  pristine workspace; `commands.run` (when set) exits 0 or is still running after 20 s (a
+  server) on the pristine workspace; after `solution.patch` all visible + hidden tests pass. A
+  `validate` CLI checks this (also used by the generator).
+- Target: 1–2 bugs of different kinds (logic, async/race, data/edge case, wrong assumption
+  about an API; research doc §5: AI rounds plant one, never more than two) + one feature,
+  solvable in 45–60 min by a senior with an agent; codebase small enough to get oriented in ~5 minutes (size scaled by seniority × duration, see §8 "Size
   target", e.g. mid/60 min ≈ 8–12 source + test files, 450–800 LOC), realistic (not a toy kata).
 
 ## 4. Session runner (Docker)
@@ -426,8 +427,32 @@ opened, session start/end. Schema in `packages/shared`. This log is the coach's 
   end-of-session summary of what is unfinished or risky). The docs step rejects a brief that
   misses a section/task/"Done when", has a tour longer than 12 lines or naming fewer than 2
   workspace files/folders (README excluded), or leaks hidden data (bug ids, hint wording, mechanisms,
-  hidden test file names, "planted"/"intentionally introduced" wording) and regenerates it with
-  the reasons as feedback (3 attempts, then the job fails; nothing is saved).
+  hidden test file names, "planted"/"intentionally introduced" wording) or uses the offer's
+  real company name, and regenerates it with the reasons as feedback (3 attempts, then the job
+  fails; nothing is saved). Before the checks, `normalizeBrief` puts a blank line before a
+  `**Time: …**` or `**Done when:**` line glued to the previous paragraph/blockquote. The docs
+  prompt gets the starting-workspace versions of the files with bugs (`<starting_code>`) and
+  must compute every ticket example (observed value, direction) from them.
+- **Bug count** (`bugTarget(duration)` in `calibration.ts`, research doc §5/§7 #2): 1 bug
+  (visible) in the 45-minute band (≤ 52 min), 2 from 60 minutes (one visible, one hidden-only
+  reported as a ticket). Difficulty and seniority never add bugs (difficulty only sets how
+  subtle the bug and how open the feature are). Hard gate: 1–2 bugs of different kinds, ≥ 1
+  caught by a visible test; a count that does not fit the duration is a soft gate (one design
+  retry, then accepted).
+- **Fictional names**: the design returns a fictional `company_name`; prompts forbid the
+  offer's company and any real company/competitor, `company_context` is the sector only. Checks
+  (`companyNameTokens`/`realNamesIn` in `design.ts`, whole-word, case-sensitive: the full name
+  and each distinctive capitalised word): design title/company_name/company_context/summary
+  and "X-like" in `company_context` (soft, one retry), brief (docs retry), workspace READMEs
+  (static check → repair round).
+- **Run command**: `commands.run` (`npm start` / `python -m <pkg>`) takes no arguments; the
+  conventions and reference prompt require a demo on the bundled sample data that exits 0, or a
+  server; validation runs it on the pristine workspace (see §3), failures go to repair.
+- **TypeScript lockfile**: after the reference step, `generateLockfile` (`lockfile.ts`) runs
+  `npm install --package-lock-only --ignore-scripts` on the template `package.json` in a
+  throwaway `node:24-bookworm-slim` container with network (labels `codespar.dev=1`,
+  `codespar.lockfile=1`, host uid, `--cap-drop ALL`); `package-lock.json` is template-owned in
+  the workspace and the problem Dockerfile installs with `npm ci`. Failure fails the job.
 - Calibration against real AI-assisted interview formats (sources, seniority × duration
   table, brief template, planned generator changes): `docs/RESEARCH-real-interviews.md`.
 - Offer URLs are fetched by the shared page fetcher (`apps/server/src/net/fetcher.ts`,

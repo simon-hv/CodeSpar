@@ -72,11 +72,17 @@ export interface ValidateOptions {
   /** Stream docker build / test output. */
   onOutput?: (chunk: string) => void;
   testTimeoutMs?: number;
+  /** How long `commands.run` may run before it counts as a long-running server. */
+  runTimeoutMs?: number;
 }
+
+/** `commands.run` smoke check: a CLI demo exits 0 before this; a server is still up. */
+const RUN_SMOKE_MS = 20_000;
 
 /**
  * SPEC §3 validity, in Docker: image builds; visible tests run and ≥1 fails on the pristine
- * workspace; after hidden/solution.patch, visible then visible + hidden tests all pass.
+ * workspace; `commands.run` (if any) exits 0 or keeps running on the pristine workspace; after
+ * hidden/solution.patch, visible then visible + hidden tests all pass.
  */
 export async function validateProblem(
   problemDir: string,
@@ -161,6 +167,33 @@ export async function validateProblem(
       })
     ) {
       return report;
+    }
+
+    // 3b. Run command (the session's Run button) on the pristine workspace: it must exit 0
+    // (CLI demo) or still be running after a few seconds (server). A usage error or crash
+    // right away means the Run button is broken for the candidate.
+    if (manifest.commands.run) {
+      log(`… pristine: ${manifest.commands.run}`);
+      const rr = await runInContainer({
+        image,
+        workspaceDir: pristine,
+        command: manifest.commands.run,
+        network: manifest.runtime.network,
+        timeoutMs: opts.runTimeoutMs ?? RUN_SMOKE_MS,
+        onOutput: opts.onOutput,
+      });
+      if (
+        !step({
+          name: 'run command works',
+          ok: rr.timedOut || rr.code === 0,
+          detail: rr.timedOut
+            ? `still running after ${Math.round((opts.runTimeoutMs ?? RUN_SMOKE_MS) / 1000)} s (server)`
+            : `\`${manifest.commands.run}\` exit ${rr.code}${rr.code === 0 ? '' : ' (must exit 0 or keep running as a server)'}`,
+          output: tail(rr.output),
+        })
+      ) {
+        return report;
+      }
     }
 
     // 4. Apply the reference solution.

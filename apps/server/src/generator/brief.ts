@@ -51,6 +51,27 @@ function headings(lines: string[]): Heading[] {
   return out;
 }
 
+/** Bold lead-ins that start their own paragraph (`**Time: 60 minutes.**`, `**Done when:**`). */
+const OWN_PARAGRAPH = /^\*\*(time|done when)\b/i;
+
+/**
+ * Markdown fixes applied to every generated brief before the checks: a `**Time: …**` or
+ * `**Done when:**` line glued to the previous paragraph (or blockquote, by lazy continuation)
+ * renders merged into it, so it gets a blank line before it. Code fences are left alone.
+ */
+export function normalizeBrief(brief: string): string {
+  const out: string[] = [];
+  let fenced = false;
+  for (const line of brief.replace(/\r\n/g, '\n').split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    const prev = out.at(-1);
+    if (!fenced && OWN_PARAGRAPH.test(line) && prev !== undefined && prev.trim() !== '')
+      out.push('');
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
 /** Max non-blank lines of the "What you're working on" tour. */
 export const TOUR_MAX_LINES = 12;
 

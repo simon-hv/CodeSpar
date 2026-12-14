@@ -73,6 +73,8 @@ export const BUG_KINDS = [
 export const ProblemDesign = z.object({
   slug: ProblemId,
   title: z.string().min(3).max(80),
+  /** Fictional company the README and brief use (never the offer's real company). */
+  company_name: z.string().min(1).max(80).optional(),
   company_context: z.string().min(1).max(120),
   summary: z.string().min(1),
   package_name: z
@@ -101,10 +103,14 @@ export const ProblemDesign = z.object({
 });
 export type ProblemDesign = z.infer<typeof ProblemDesign>;
 
-/** Hard design gate: 2–4 bugs, all of different kinds, ≥1 caught by a visible test, 1 feature. */
+/** Most bugs an AI-assisted round plants (research doc §5: 1 is normal, never more than 2). */
+export const MAX_BUGS = 2;
+
+/** Hard design gate: 1–2 bugs, of different kinds, ≥1 caught by a visible test, 1 feature. */
 export function designIssues(d: ProblemDesign): string[] {
   const issues: string[] = [];
-  if (d.bugs.length < 2 || d.bugs.length > 4) issues.push(`need 2–4 bugs (got ${d.bugs.length})`);
+  if (d.bugs.length < 1 || d.bugs.length > MAX_BUGS)
+    issues.push(`need 1–${MAX_BUGS} bugs (got ${d.bugs.length})`);
   const kinds = new Set(d.bugs.map((b) => b.kind));
   if (kinds.size !== d.bugs.length) issues.push('every bug must be of a different kind');
   if (!d.bugs.some((b) => b.caught_by_visible_test)) {
@@ -113,5 +119,52 @@ export function designIssues(d: ProblemDesign): string[] {
   if (new Set(d.bugs.map((b) => b.id)).size !== d.bugs.length)
     issues.push('bug ids must be unique');
   if (d.feature.acceptance.length === 0) issues.push('the feature needs acceptance criteria');
+  return issues;
+}
+
+/** Legal-form / generic words of a company name that are not distinctive on their own. */
+const GENERIC_NAME_WORDS =
+  /^(inc|ltd|llc|gmbh|sas|sa|sarl|plc|corp|group|labs?|technologies|technology|tech|software|systems|solutions|the|and|company|france|europe|global|hq|app|apps|ai|io)$/i;
+
+/**
+ * Distinctive tokens of a real company name from the offer: the full name plus each capitalised
+ * word of ≥ 4 letters that is not a legal form or generic word ("Acme Pay" → Acme Pay, Acme).
+ */
+export function companyNameTokens(company: string): string[] {
+  const name = company.trim();
+  if (!name || /^unknown$/i.test(name)) return [];
+  const words = name
+    .split(/[\s,()/&+-]+/)
+    .filter((w) => w.length >= 4 && /^\p{Lu}/u.test(w) && !GENERIC_NAME_WORDS.test(w));
+  return [...new Set([name, ...words])];
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Real company names (`companyNameTokens`) found in `text`, case-sensitive, whole words. */
+export function realNamesIn(text: string, tokens: string[]): string[] {
+  return tokens.filter((t) =>
+    new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(t)}(?![\\p{L}\\p{N}])`, 'u').test(text),
+  );
+}
+
+/**
+ * Real names in the design's public fields (title, company_context, summary): the exercise uses
+ * a fictional company, never the offer's company nor a real competitor ("Stripe-like").
+ */
+export function designNameIssues(d: ProblemDesign, company: string): string[] {
+  const issues: string[] = [];
+  const found = realNamesIn(
+    [d.title, d.company_name ?? '', d.company_context, d.summary].join('\n'),
+    companyNameTokens(company),
+  );
+  if (found.length)
+    issues.push(
+      `title/company_name/company_context/summary use the real company name (${found.join(', ')}): use a fictional company and product name`,
+    );
+  if (/\b\p{Lu}[\p{L}\p{N}.]*-like\b/u.test(d.company_context))
+    issues.push(
+      'company_context names a real company ("X-like"): describe the sector only, e.g. "Fintech, B2B payments"',
+    );
   return issues;
 }

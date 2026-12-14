@@ -176,6 +176,8 @@ What the generator does today (from `prompts.ts`, `design.ts`, `calibration.ts`,
   the 2–4 files to start from. The gate is soft: one design retry, then advice in the repair round.
 - Design: **2–4 bugs of different kinds** (easy 2, medium 3, hard 4) + **exactly one feature**
   (≈ 15–25 min). At least one bug fails a visible test and at least one is hidden-only, reported as a ticket.
+  *Since kanban t_6e9c93b0: 1 bug for 45 min, 2 from 60 min, never more (§7 #2), whatever the
+  difficulty.*
 - Visible tests: 15–30 tests on existing behaviour; **the feature is never tested in visible tests**.
 - Difficulty default: `medium` if seniority matches senior/staff/lead, else `easy`. Duration default 50.
   Seniority otherwise does not affect the design.
@@ -308,8 +310,9 @@ Ordered by impact. The file references are where the change lands. None of this 
    `bugs[] + feature` with an ordered `stages[]` (`kind: bug | feature | change_request | scale |
    stretch`, `title`, `done_when`, `est_minutes`, `visible_test: boolean`). Keep `bugs[]` (hidden: mechanism,
    hint ladder) referenced by stage id. Keep the `ProblemManifest` change backward compatible for the seeds.
-2. **Cut the bug count**: `designIssues` should accept 1–2 bugs (default 1 for ≤ 45 min, 1–2
-   for 60+), different kinds when there are 2. Stop mapping difficulty to 2/3/4 bugs (`prompts.ts` l.83).
+2. **Cut the bug count**: **done** (t_6e9c93b0): `designIssues` accepts 1–2 bugs, different
+   kinds when there are 2; `bugTarget(duration)` asks for 1 (≤ 52 min) or 2 (60+); difficulty
+   no longer maps to 2/3/4 bugs.
 3. **Scale the size gate with duration and seniority** (`calibration.ts`): **done** (t_22579c3b):
    `sizeTarget(seniority, duration)` from the §5 table feeds `system()`, `designPrompt`, the design
    plan check and `calibrationAdvice`; files = source + test only, total files capped separately.
