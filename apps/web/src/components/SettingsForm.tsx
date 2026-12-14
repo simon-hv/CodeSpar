@@ -11,6 +11,9 @@ import { useId, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { PROVIDER_MODELS_KEY, PROVIDERS, useInvalidateSettings } from '../lib/providers';
 import { ui } from './buttonStyles';
+import { StableLabel } from './StableLabel';
+
+const REFRESH_LABELS = ['Refresh', 'Loading…'] as const;
 
 /** The OpenRouter default when the model is `default` (mirrors the server constant). */
 export const OPENROUTER_DEFAULT_LABEL = 'anthropic/claude-sonnet-5.5';
@@ -233,7 +236,7 @@ export function SettingsForm({ view: initialView, onSaved, compact = false }: Se
 
       <div className="flex items-center gap-2">
         <button type="submit" className={ui.primary} disabled={busy !== null || !dirty}>
-          {busy === 'save' ? 'Saving…' : 'Save'}
+          <StableLabel label={busy === 'save' ? 'Saving…' : 'Save'} labels={['Save', 'Saving…']} />
         </button>
         <button
           type="button"
@@ -242,7 +245,10 @@ export function SettingsForm({ view: initialView, onSaved, compact = false }: Se
           onClick={() => void test()}
           title="Runs a tiny real request with the values above (not saved)"
         >
-          {busy === 'test' ? 'Testing…' : 'Test connection'}
+          <StableLabel
+            label={busy === 'test' ? 'Testing…' : 'Test connection'}
+            labels={['Test connection', 'Testing…']}
+          />
         </button>
         {dirty && <span className="text-xs text-ide-muted">Unsaved changes</span>}
       </div>
@@ -379,7 +385,10 @@ function AnthropicModelPicker({
               : 'Reload the model list from the Anthropic API (stored key)'
           }
         >
-          {refreshing || models.isFetching ? 'Loading…' : 'Refresh'}
+          <StableLabel
+            label={refreshing || models.isFetching ? 'Loading…' : 'Refresh'}
+            labels={REFRESH_LABELS}
+          />
         </button>
       </div>
       {other && (
@@ -487,7 +496,7 @@ function OpenRouterModelPicker({
           disabled={models.isFetching}
           title="Reload the model list from OpenRouter"
         >
-          {models.isFetching ? 'Loading…' : 'Refresh'}
+          <StableLabel label={models.isFetching ? 'Loading…' : 'Refresh'} labels={REFRESH_LABELS} />
         </button>
       </div>
       {models.isError ? (

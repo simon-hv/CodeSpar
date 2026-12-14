@@ -10,6 +10,7 @@ import { useAgentSocket } from '../lib/useAgentSocket';
 import { useStickToBottom } from '../lib/useStickToBottom';
 import { JumpToLatest, WorkingIndicator } from './ChatWidgets';
 import { PaneHeader } from './PaneHeader';
+import { StableLabel } from './StableLabel';
 
 type Mode = 'chat' | 'edit';
 
@@ -511,7 +512,7 @@ export function AgentPanel({ sessionId, live, activeFile, onOpenSettings }: Agen
             disabled={disabled}
             className="rounded bg-ide-accent px-2 py-0.5 text-[11px] font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {busy ? 'Working…' : 'Send'}
+            <StableLabel label={busy ? 'Working…' : 'Send'} labels={['Send', 'Working…']} />
           </button>
           {busy && (
             <button
@@ -802,11 +803,16 @@ function ProposalCard({
                 title="Restore the file as it was before this edit (only if it has not changed since)"
                 onClick={() => onRevert?.(item.proposalId)}
               >
-                {item.revert?.state === 'pending'
-                  ? 'Reverting…'
-                  : item.revert?.state === 'done'
-                    ? 'Reverted'
-                    : 'Revert'}
+                <StableLabel
+                  label={
+                    item.revert?.state === 'pending'
+                      ? 'Reverting…'
+                      : item.revert?.state === 'done'
+                        ? 'Reverted'
+                        : 'Revert'
+                  }
+                  labels={['Revert', 'Reverting…', 'Reverted']}
+                />
               </button>
             )}
             <span className="text-[10px] text-ide-muted">
