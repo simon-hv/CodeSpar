@@ -45,9 +45,7 @@ export function useCloseTabShortcut(closeActive: () => void) {
   }, []);
 }
 
-export function isMacPlatform(
-  nav: Pick<Navigator, 'platform' | 'userAgent'> = navigator,
-): boolean {
+export function isMacPlatform(nav: Pick<Navigator, 'platform' | 'userAgent'> = navigator): boolean {
   return /Mac|iPhone|iPad/.test(nav.platform || nav.userAgent);
 }
 
