@@ -1,6 +1,10 @@
 node_modules/
 dist/
-/data/
+# Runtime data. The empty dir is tracked so a fresh clone's data/ belongs to the user who cloned
+# it: `docker compose up` runs CodeSpar as the owner of data/ (a missing bind-mount source would
+# be created by the Docker daemon, owned by root).
+/data/*
+!/data/.gitkeep
 .worktrees/
 *.log
 .DS_Store

@@ -5,6 +5,7 @@
  */
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { initHostPaths } from '../hostPaths.js';
 import { dockerAvailable } from '../problems/docker.js';
 import { defaultProblemRoots, loadProblems } from '../problems/loader.js';
 import { validateProblem } from '../problems/validate.js';
@@ -32,6 +33,8 @@ async function resolveProblemDir(arg: string): Promise<string> {
 }
 
 async function main() {
+  // In Docker: validation containers bind-mount host paths (SPEC §4 "Running in Docker").
+  await initHostPaths();
   const args = process.argv.slice(2);
   const verbose = args.includes('--verbose') || args.includes('-v');
   const all = args.includes('--all');

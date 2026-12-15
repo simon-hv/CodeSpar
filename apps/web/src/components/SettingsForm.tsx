@@ -192,7 +192,7 @@ export function SettingsForm({ view: initialView, onSaved, compact = false }: Se
         >
           {view.cliAvailable
             ? 'The `claude` CLI is installed and logged in on the server.'
-            : 'The `claude` CLI is not installed or not logged in on the server: run `claude login` there, or pick an API provider.'}
+            : 'The `claude` CLI is not installed or not logged in on the server: run `claude login` there (with Docker: `docker compose exec codespar claude auth login`), or pick an API provider.'}
         </p>
       )}
       {draft.provider === 'anthropic-api' && (

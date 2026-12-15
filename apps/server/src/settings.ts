@@ -10,6 +10,7 @@ import {
   type SettingsTestRequest,
   type SettingsUpdate,
 } from '@codespar/shared';
+import { DOCKER_CLAUDE_LOGIN, runningInDocker } from './hostPaths.js';
 import { REPO_ROOT } from './problems/loader.js';
 
 /**
@@ -207,7 +208,9 @@ export function settingsStatus(settings: Settings, cli?: CliStatus): SettingsSta
     }
     if (cli && !cli.loggedIn) {
       return notReady(
-        'The `claude` CLI is not logged in on the server. Run `claude login` there, or pick an API provider in Settings.',
+        runningInDocker()
+          ? `The \`claude\` CLI is not logged in. Run ${DOCKER_CLAUDE_LOGIN} on the host, or pick an API provider in Settings.`
+          : 'The `claude` CLI is not logged in on the server. Run `claude login` there, or pick an API provider in Settings.',
       );
     }
   } else if (provider === 'anthropic-api' && !settings.anthropicApiKey) {

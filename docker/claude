@@ -1,0 +1,5 @@
+#!/bin/sh
+# `claude` on the PATH: the Claude Code binary bundled with the Agent SDK, run as the owner of
+# the data dir so `docker compose exec codespar claude auth login` stores the login in
+# data/claude (CLAUDE_CONFIG_DIR), where the server's own calls find it.
+exec as-data-owner /usr/local/lib/codespar/claude "$@"

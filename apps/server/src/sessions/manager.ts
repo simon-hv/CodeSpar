@@ -21,6 +21,7 @@ import {
   type TerminalServerMessage,
 } from '@codespar/shared';
 import { z } from 'zod';
+import { instanceDataDir } from '../hostPaths.js';
 import {
   REPO_ROOT,
   defaultProblemRoots,
@@ -162,7 +163,13 @@ export class SessionManager {
       opts.dataDir ?? process.env.MOCK_CODING_DATA_DIR ?? path.join(REPO_ROOT, 'data'),
     );
     this.sessionsDir = path.join(this.dataDir, 'sessions');
-    this.instance = createHash('sha256').update(this.dataDir).digest('hex').slice(0, 12);
+    // Hash of the data dir as the host sees it: in Docker every clone's data dir is `/app/data`
+    // inside its own container, so two CodeSpar containers must not share an instance label
+    // (each would reap the other's sessions at startup).
+    this.instance = createHash('sha256')
+      .update(instanceDataDir(this.dataDir))
+      .digest('hex')
+      .slice(0, 12);
     this.roots = opts.problemRoots ?? defaultProblemRoots();
     this.backend = opts.backend ?? dockerBackend;
     this.idleTtlMs = opts.idleTtlMs ?? Number(process.env.SESSION_IDLE_TTL_MS ?? 30 * 60_000);

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { toHostPath } from '../hostPaths.js';
 import type { LoadedProblem } from './loader.js';
 
 /** Every Docker object we create carries this label (AGENTS.md). */
@@ -175,7 +176,7 @@ export async function runInContainer(opts: RunInContainerOptions): Promise<Docke
         '-e',
         'CI=1',
         '-v',
-        `${opts.workspaceDir}:/workspace`,
+        `${toHostPath(opts.workspaceDir)}:/workspace`,
         '-w',
         '/workspace',
         opts.image,

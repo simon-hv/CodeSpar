@@ -43,8 +43,9 @@ around it moves.
   (tagged, skippable when Docker is absent).
 - Ports: web `31411`, server `31412` (`WEB_PORT`, `SERVER_PORT`). Both bind to `127.0.0.1` by
   default (`WEB_HOST`, `SERVER_HOST`); the server stays on loopback behind the Vite proxy.
-- Data dir: `data/` at repo root (gitignored) — `data/sessions/<id>/`, `data/problems/`
-  (generated problems), `data/settings.json` (mode 600).
+- Data dir: `data/` at repo root (gitignored except `data/.gitkeep`) — `data/sessions/<id>/`,
+  `data/problems/` (generated problems), `data/settings.json` (mode 600).
+- Run: from source (`pnpm dev`) or in Docker (`docker compose up`, §4 "Running in Docker").
 
 ## 3. Problem package
 
@@ -167,7 +168,46 @@ Rules:
     `def`/`class` of that name (peek when several). No type inference (`self.x`,
     `obj.method` use the name fallback).
 - Lifecycle: idle TTL + explicit End; on server start, reap orphan containers by label.
+  On SIGTERM/SIGINT the server ends every live session (no debrief, reason `server_restart`)
+  and removes its container before exiting.
 - arm64 + 16 KB pages: use official `node`/`python` images (no jemalloc-based images).
+
+### Running in Docker (`docker compose up`)
+
+The root `Dockerfile` + `compose.yaml` run CodeSpar itself in one container, so a host only
+needs Docker. Choices:
+
+- Image: `node:24-bookworm-slim` + git + `docker-ce-cli`/`docker-buildx-plugin` (Docker's apt
+  repo; the server shells out to `docker build`/`docker run` for problem images, validation and
+  lockfiles) + `pnpm install --frozen-lockfile`. The Agent SDK's bundled glibc Claude Code
+  binary is linked as `/usr/local/bin/claude` (the musl copy is deleted). It runs the same dev
+  servers as `pnpm dev` (no production build, no extra dependency): `docker/entrypoint.sh`
+  starts `node --import tsx src/index.ts` and Vite, forwards SIGTERM/SIGINT and waits for the
+  server to end its sessions (`stop_grace_period: 30s`).
+- Network: Vite listens on `0.0.0.0:31411` inside the container (`WEB_HOST`), compose publishes
+  it on `${WEB_HOST:-127.0.0.1}:${WEB_PORT:-31411}`; the API stays on the container's
+  loopback. Browsers still send `Host`/`Origin` `localhost`, so the §9 checks are unchanged.
+- Sibling containers: the host's Docker socket is mounted (`DOCKER_SOCKET`, default
+  `/var/run/docker.sock`); root-equivalent access to the host, stated in the README.
+- Host paths: bind-mount sources are resolved by the daemon on the host. With
+  `CODESPAR_IN_DOCKER=1` (set by the image) the server inspects its own container at startup
+  (id from `/proc/self/mountinfo`, else the hostname) and `toHostPath()`
+  (`apps/server/src/hostPaths.ts`) rewrites every path it bind-mounts (session workspace,
+  validation and lockfile scratch dirs) through the mount holding it (`/app/data` →
+  `<clone>/data`). A path on no mount is an error, never an empty mount; startup fails if the
+  container can't be inspected. `TMPDIR` is `data/tmp` (emptied at start) so scratch dirs are
+  mountable. The session `codespar.instance` label hashes the host path of the data dir, so two
+  CodeSpar containers never reap each other's sessions.
+- Ownership: `./data` is bind-mounted at `/app/data`; `data/.gitkeep` is tracked so a clone's
+  `data/` belongs to the user who cloned it. The entrypoint (root) switches to the uid/gid owning
+  `data/` plus the socket's group (`setpriv`), so the server — and the session containers that
+  run as the server's uid — write host-user-owned files. A root-owned `data/` falls back to uid
+  1000 when that uid can actually create a file there (Docker Desktop / OrbStack shared folders
+  show as root-owned but accept any uid, and files land owned by the host user). Otherwise
+  (rootless Docker, a daemon-created dir on Linux) or when the uid can't use the socket, the
+  server keeps root; `IS_SANDBOX=1` (image env) lets the Claude subscription provider run then.
+- Claude subscription: `CLAUDE_CONFIG_DIR=data/claude`; the user logs in once with
+  `docker compose exec codespar claude auth login`. API-key providers need nothing extra.
 
 ## 5. Event log
 
