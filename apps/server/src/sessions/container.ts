@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { PassThrough, type Duplex } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import Docker from 'dockerode';
+import { toHostPath } from '../hostPaths.js';
 import { DEV_LABEL } from '../problems/docker.js';
 
 /**
@@ -80,7 +81,8 @@ export async function startSessionContainer(opts: StartContainerOptions): Promis
     },
     NetworkDisabled: opts.network === 'none',
     HostConfig: {
-      Binds: [`${opts.workspaceDir}:/workspace:rw`],
+      // Resolved by the daemon on the host: translated when the server itself runs in Docker.
+      Binds: [`${toHostPath(opts.workspaceDir)}:/workspace:rw`],
       NetworkMode: opts.network,
       Memory: LIMITS.memoryBytes,
       MemorySwap: LIMITS.memoryBytes,

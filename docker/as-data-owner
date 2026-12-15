@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# as-data-owner <command…>: runs a command as the owner of the mounted data dir (SPEC §4
+# "Running in Docker"), the host user who cloned the repo, plus the group of the Docker socket.
+# Everything CodeSpar and its session containers (which run as the server's uid) write in data/
+# then stays owned by that user on the host.
+#
+# A root-owned data dir (rootless Docker, Docker Desktop's file sharing, or a dir the daemon
+# created) keeps root: there root maps to the host user, or nothing better is known. Same when
+# that user could not use the Docker socket. Not root already: runs the command as is.
+set -euo pipefail
+
+DATA_DIR="${MOCK_CODING_DATA_DIR:-/app/data}"
+SOCKET="${DOCKER_HOST:-unix:///var/run/docker.sock}"
+SOCKET="${SOCKET#unix://}"
+
+if [ "$(id -u)" = 0 ] && [ -d "$DATA_DIR" ]; then
+  uid="$(stat -c %u "$DATA_DIR")"
+  gid="$(stat -c %g "$DATA_DIR")"
+  if [ "$uid" != 0 ]; then
+    groups="$gid"
+    if [ -S "$SOCKET" ]; then groups="$groups,$(stat -c %g "$SOCKET")"; fi
+    drop=(setpriv --reuid="$uid" --regid="$gid" --groups="$groups" --inh-caps=-all)
+    if [ ! -S "$SOCKET" ] || "${drop[@]}" test -r "$SOCKET" -a -w "$SOCKET"; then
+      # root's HOME isn't writable by that uid.
+      export HOME=/tmp
+      exec "${drop[@]}" "$@"
+    fi
+    echo "codespar: uid $uid cannot use $SOCKET: running as root (files in data/ may be owned by root)" >&2
+  fi
+fi
+exec "$@"

@@ -1,9 +1,20 @@
 import { buildApp } from './app.js';
-import { unsupportedLimits } from './sessions/container.js';
+import { initHostPaths } from './hostPaths.js';
+import { dockerClient, unsupportedLimits } from './sessions/container.js';
 
 const port = Number(process.env.SERVER_PORT ?? 31412);
 // Loopback only: the browser reaches the API through the Vite proxy (one origin).
 const host = process.env.SERVER_HOST ?? '127.0.0.1';
+
+// In Docker (`docker compose up`): learn the host paths behind our mounts before anything
+// bind-mounts a session workspace (SPEC §4 "Running in Docker"). Fatal when it fails: sessions
+// would otherwise get empty workspaces.
+try {
+  await initHostPaths(dockerClient());
+} catch (err) {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+}
 
 const app = await buildApp({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
 

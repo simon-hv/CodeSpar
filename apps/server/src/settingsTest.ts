@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SettingsTestResult, type Settings } from '@codespar/shared';
 import { createSubscriptionProvider } from './agent/subscription.js';
+import { DOCKER_CLAUDE_LOGIN, runningInDocker } from './hostPaths.js';
 import { ApprovalHub, type ToolHost } from './agent/tools.js';
 import { checkOpenRouterKey, listToolModels } from './llm/openrouter.js';
 import type { ContainerBackend } from './sessions/backend.js';
@@ -96,7 +97,9 @@ async function testSubscription(settings: Settings) {
   if (!cli.loggedIn) {
     return {
       ok: false,
-      message: 'The `claude` CLI is not logged in on the server. Run `claude login` and try again.',
+      message: runningInDocker()
+        ? `The \`claude\` CLI is not logged in. Run ${DOCKER_CLAUDE_LOGIN} on the host and try again.`
+        : 'The `claude` CLI is not logged in on the server. Run `claude login` and try again.',
     };
   }
 

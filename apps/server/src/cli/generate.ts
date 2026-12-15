@@ -9,6 +9,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Difficulty, GeneratorLanguage, type GenerateEvent } from '@codespar/shared';
+import { initHostPaths } from '../hostPaths.js';
 import { dockerAvailable } from '../problems/docker.js';
 import { generateProblem, GeneratorError, type GenerateEventInput } from '../generator/pipeline.js';
 import { prepareGeneration } from '../generator/setup.js';
@@ -53,6 +54,8 @@ export function formatEvent(e: GenerateEventInput | GenerateEvent): string | nul
 }
 
 async function main(): Promise<number> {
+  // In Docker: validation containers bind-mount host paths (SPEC §4 "Running in Docker").
+  await initHostPaths();
   const { values } = parseArgs({
     options: {
       offer: { type: 'string' },

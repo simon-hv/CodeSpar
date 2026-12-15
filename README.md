@@ -22,7 +22,8 @@ spoiling the answer, and writes a graded debrief when you finish.
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Install and run](#install-and-run)
-  - [Configuration](#configuration) · [Where your data lives](#where-your-data-lives) ·
+  - [Run from source](#run-from-source-development) · [Configuration](#configuration) ·
+    [Where your data lives](#where-your-data-lives) ·
     [Access from another machine](#access-from-another-machine)
 - [Providers and models](#providers-and-models)
   - [Claude subscription](#claude-subscription) · [Anthropic API key](#anthropic-api-key) ·
@@ -98,24 +99,17 @@ Full specification: [`docs/SPEC.md`](docs/SPEC.md). Problem format:
 
 ## Requirements
 
-- **Node.js ≥ 22**
-- **pnpm**: the exact version is pinned in the `packageManager` field of `package.json`, and
-  you don't need to match it yourself. pnpm 10 or later downloads and runs the pinned version
-  automatically. Install pnpm with `npm install -g pnpm`, or with
-  [Corepack](https://github.com/nodejs/corepack) (`corepack enable`). Corepack is bundled
-  with Node.js 22–24 but not with Node.js 25 and later, where you first need
-  `npm install -g corepack`.
-- **Docker** (Engine or Docker Desktop), with the `docker` CLI on the `PATH` and the user that
-  runs CodeSpar allowed to use the daemon. CodeSpar talks to the default socket, or to
-  `DOCKER_HOST` if set.
-- An LLM provider: a Claude subscription with Claude Code installed, an Anthropic API key, or
-  an OpenRouter key (see [Providers and models](#providers-and-models)).
+- **Docker** (Docker Engine with Compose v2, or Docker Desktop). That's all for
+  `docker compose up`; running from source also needs Node.js and pnpm
+  (see [Run from source](#run-from-source-development)).
+- An LLM provider: a Claude Pro/Max subscription, an Anthropic API key, or an OpenRouter key
+  (see [Providers and models](#providers-and-models)).
 
 Notes:
 
 - Works on **x86_64 and arm64**. Problem images use official `node`/`python` base images.
-  CodeSpar is developed and tested on Linux (including a Raspberry Pi 5 with 8 GB); other
-  platforms are less tested.
+  CodeSpar is developed and tested on Linux (including a Raspberry Pi 5 with 8 GB); macOS
+  (Docker Desktop) and Windows (WSL 2) are less tested.
 - **Raspberry Pi OS** disables the memory cgroup by default, so Docker can't enforce the
   session memory limit. The server prints a warning at startup; to fix it, add
   `cgroup_enable=memory` to `/boot/firmware/cmdline.txt` and reboot.
@@ -128,56 +122,107 @@ Notes:
 ```sh
 git clone https://github.com/simon-hv/CodeSpar.git
 cd CodeSpar
-npm install -g pnpm   # skip if pnpm is already installed (or use `corepack enable`, see Requirements)
+docker compose up
+```
+
+The first run builds the CodeSpar image (a few minutes, about 2 GB). Then open
+<http://localhost:31411>, go to **Settings** (gear at the bottom left) to pick a provider, and
+click **Start session** on a problem. Check the API with `curl localhost:31411/api/health`.
+
+Stop it with **Ctrl+C** (or `docker compose down` if you started it with `-d`): CodeSpar ends
+the live sessions and removes their containers first. Your data stays in `data/`. After a
+`git pull`, run `docker compose up --build` to rebuild the image.
+
+**Security: the CodeSpar container gets the host's Docker socket.** It starts one container
+per session through your Docker daemon, so `compose.yaml` mounts `/var/run/docker.sock`.
+Access to that socket is root-equivalent access to your machine: anything that takes over
+the CodeSpar container controls your host's Docker, and therefore your host. That is why the
+UI is only published on `127.0.0.1` by default; read
+[Access from another machine](#access-from-another-machine) before changing that.
+
+How it runs in Docker:
+
+- One container runs the web UI (port 31411, the only one published) and the API server, the
+  same dev servers as `pnpm dev`. Sessions, problem validation and generation run in sibling
+  containers on your host's Docker, exactly as from source.
+- The container switches to the user that owns `data/` (normally you: the directory comes
+  with the clone), so everything written there, including session workspaces, stays yours.
+- Rootless Docker: point compose at your socket, e.g.
+  `DOCKER_SOCKET=$XDG_RUNTIME_DIR/docker.sock docker compose up`.
+
+### Run from source (development)
+
+Needs **Node.js ≥ 22**, **pnpm** and **Docker**, with the `docker` CLI on the `PATH` and your
+user allowed to use the daemon (CodeSpar talks to the default socket, or to `DOCKER_HOST` if
+set).
+
+```sh
+npm install -g pnpm   # skip if pnpm is already installed (or use `corepack enable`, see below)
 pnpm install
 pnpm dev
 ```
 
-Open <http://localhost:31411>, go to **Settings** (gear at the bottom left) to pick a
-provider, then click **Start session** on a problem.
-
 `pnpm dev` runs the web dev server on `127.0.0.1:31411` and the API server on
-`127.0.0.1:31412`. Check the API with `curl localhost:31411/api/health`.
+`127.0.0.1:31412`, with hot reload. The exact pnpm version is pinned in the `packageManager`
+field of `package.json`, and you don't need to match it yourself: pnpm 10 or later downloads
+and runs the pinned version automatically. [Corepack](https://github.com/nodejs/corepack)
+(`corepack enable`) works too; it is bundled with Node.js 22–24 but not with Node.js 25 and
+later, where you first need `npm install -g corepack`.
 
 ### Configuration
 
-Everything is optional; set the variables in the environment of `pnpm dev`, for example
-`WEB_PORT=8080 SERVER_PORT=8081 pnpm dev`.
+Everything is optional. With Docker, set the variables in the shell that runs compose, for
+example `WEB_PORT=8080 docker compose up`; compose reads them (and a `.env` file next to
+`compose.yaml`, if you keep one) and the defaults are in `compose.yaml`. From source, set them
+in the environment of `pnpm dev`, for example `WEB_PORT=8080 SERVER_PORT=8081 pnpm dev`.
 
-| Variable                 | Default       | Effect                                                                 |
-| ------------------------ | ------------- | ---------------------------------------------------------------------- |
-| `WEB_PORT`               | `31411`       | Port of the web UI (the one you open).                                 |
-| `SERVER_PORT`            | `31412`       | Port of the API server. Set it for `pnpm dev` so the web proxy follows. |
-| `WEB_HOST`               | `127.0.0.1`   | Bind address of the web UI. `0.0.0.0` makes it reachable from your LAN. |
-| `SERVER_HOST`            | `127.0.0.1`   | Bind address of the API server. Keep it on loopback: the web proxies it. |
-| `CODESPAR_ALLOWED_HOSTS` | (none)        | Comma-separated extra hostnames allowed in `Host`/`Origin` headers.    |
-| `SESSION_IDLE_TTL_MS`    | `1800000`     | A session with no activity for this long is stopped (30 min).          |
-| `LOG_LEVEL`              | `info`        | Server log level.                                                      |
-| `MOCK_CODING_DATA_DIR`   | `<repo>/data` | Where settings, sessions and generated problems are stored.            |
+| Variable                 | Default                  | Effect                                                                 |
+| ------------------------ | ------------------------ | ---------------------------------------------------------------------- |
+| `WEB_PORT`               | `31411`                  | Port of the web UI (the one you open).                                 |
+| `WEB_HOST`               | `127.0.0.1`              | Address the web UI listens on (with Docker: the host address the port is published on). `0.0.0.0` makes it reachable from your LAN. |
+| `CODESPAR_ALLOWED_HOSTS` | (none)                   | Comma-separated extra hostnames allowed in `Host`/`Origin` headers.    |
+| `SESSION_IDLE_TTL_MS`    | `1800000`                | A session with no activity for this long is stopped (30 min).          |
+| `LOG_LEVEL`              | `info`                   | Server log level.                                                      |
+| `DOCKER_SOCKET`          | `/var/run/docker.sock`   | Docker only: the host's Docker socket to mount.                        |
+| `SERVER_PORT`            | `31412`                  | From source only: port of the API server, set it for `pnpm dev` so the web proxy follows. |
+| `SERVER_HOST`            | `127.0.0.1`              | From source only: bind address of the API server. Keep it on loopback: the web proxies it. |
+| `MOCK_CODING_DATA_DIR`   | `<repo>/data`            | From source only: where settings, sessions and generated problems are stored. With Docker it is always `./data`. |
 
 ### Where your data lives
 
-Everything CodeSpar writes goes to `data/` at the repository root (gitignored):
+Everything CodeSpar writes goes to `data/` at the repository root (gitignored), whether it
+runs in Docker (`./data` is mounted into the container, so it survives `docker compose down`
+and rebuilds) or from source:
 
 - `data/settings.json`: provider, model and API keys, written atomically with mode `600`.
   Keys are write-only from the UI: the browser only ever learns whether a key is set.
 - `data/sessions/<id>/`: your workspace copy, the event log, token usage and the debrief.
 - `data/problems/<slug>/`: generated problems.
 - `data/generator/`: generator run logs.
+- Docker only: `data/claude/` (the Claude subscription login, see
+  [Claude subscription](#claude-subscription)) and `data/tmp/` (scratch, emptied at start).
+
+Deleting `data/` resets CodeSpar. With Docker, keep the empty `data/` directory (or recreate
+it as your user): if it is missing, the Docker daemon recreates it owned by root, and CodeSpar
+then runs as root.
 
 ### Access from another machine
 
 **CodeSpar has no authentication.** Anyone who can reach it can use your LLM provider and run
-commands in session containers. Keep it on localhost, or on a private network or VPN you
-trust. Never expose it directly to the internet.
+commands in session containers, and with Docker the CodeSpar container also holds your host's
+Docker socket (see the security note in [Install and run](#install-and-run)). Keep it on
+localhost, or on a private network or VPN you trust. Never expose it directly to the internet.
 
-By default both servers listen on loopback only; the web server rejects unknown `Host`
-headers and the API rejects browser `Origin` headers that aren't `localhost`, `127.0.0.1` or
-`[::1]` (protection against DNS rebinding and cross-site WebSocket hijacking). To use it from
-another machine on a private network:
+By default the web UI is only reachable from your machine (from source both servers listen on
+loopback; with Docker the port is published on `127.0.0.1` only). The web server rejects
+unknown `Host` headers and the API rejects browser `Origin` headers that aren't `localhost`,
+`127.0.0.1` or `[::1]` (protection against DNS rebinding and cross-site WebSocket hijacking).
+To use it from another machine on a private network:
 
 ```sh
 # open it as http://my-server.lan:31411
+WEB_HOST=0.0.0.0 CODESPAR_ALLOWED_HOSTS=my-server.lan docker compose up
+# or, from source
 WEB_HOST=0.0.0.0 CODESPAR_ALLOWED_HOSTS=my-server.lan pnpm dev
 ```
 
@@ -209,14 +254,29 @@ OpenRouter; there is no direct integration.
 
 **This is the default provider: if you have a Claude Pro or Max plan, you don't need an API
 key.** CodeSpar drives the official Claude Code CLI through the
-[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview). It needs:
+[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview). You log in once with
+your own Claude account (Pro, Max or another plan that includes Claude Code); Settings shows
+an error until you do.
+
+**With Docker**, the image already contains the Claude Code CLI (the one bundled with the
+Agent SDK); you don't need it on your host. While CodeSpar runs, in another terminal:
+
+```sh
+docker compose exec codespar claude auth login
+```
+
+Open the URL it prints, sign in, and paste the code back. The login is stored in
+`data/claude/` (like your API keys in `data/settings.json`, keep `data/` private) and survives
+restarts and rebuilds. `docker compose exec codespar claude auth status` should report
+`"loggedIn": true`. A login you already have on your host (`~/.claude`) is not used: the
+container has its own.
+
+**From source**, it needs:
 
 1. [Claude Code](https://code.claude.com/docs/en/setup) installed on the machine that runs the
    CodeSpar server, so that `claude` is on the `PATH`.
-2. You logged in once, as the user that runs CodeSpar, with your own Claude account
-   (Pro, Max or another plan that includes Claude Code): run `claude auth login` (or `claude`
-   then `/login`). `claude auth status` should report `"loggedIn": true`; Settings shows an
-   error until it does.
+2. You logged in once, as the user that runs CodeSpar: run `claude auth login` (or `claude`
+   then `/login`). `claude auth status` should report `"loggedIn": true`.
 
 CodeSpar never sees, reads or stores your Claude credentials: the CLI authenticates through
 Anthropic's own login flow. Calls run isolated: CodeSpar disables Claude Code's built-in tools,
@@ -328,7 +388,11 @@ A problem is a folder with `problem.yaml` (manifest), `brief.md` (what the candi
 | `pnpm validate`     | Validate problems in Docker                                          |
 | `pnpm generate`     | Generate a problem from a job offer                                  |
 
-There is no production build: CodeSpar is a single-user tool and runs from the dev servers.
+There is no production build: CodeSpar is a single-user tool and runs from the dev servers,
+also in Docker (`Dockerfile`, `compose.yaml` and `docker/` at the repository root; design notes
+in [`docs/SPEC.md`](docs/SPEC.md) §4 "Running in Docker"). With Docker, the CLI commands run
+in the container as the owner of `data/`, for example
+`docker compose exec codespar as-data-owner pnpm validate --all`.
 
 ### Contributing
 

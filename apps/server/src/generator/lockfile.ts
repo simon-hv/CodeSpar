@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { toHostPath } from '../hostPaths.js';
 import { DEV_LABEL, docker, tail } from '../problems/docker.js';
 import type { LanguageTemplate } from './templates.js';
 
@@ -60,7 +61,7 @@ export async function generateLockfile(
         '-e',
         'NPM_CONFIG_UPDATE_NOTIFIER=false',
         '-v',
-        `${dir}:/work`,
+        `${toHostPath(dir)}:/work`,
         '-w',
         '/work',
         spec.image,

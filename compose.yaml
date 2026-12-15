@@ -1,0 +1,24 @@
+# CodeSpar: `docker compose up`, then open http://localhost:31411 (README "Install and run").
+#
+# Every setting is optional; set it in the shell, e.g. `WEB_PORT=8080 docker compose up`.
+services:
+  codespar:
+    build: .
+    init: true
+    # CodeSpar has no authentication: published on the host's loopback only by default.
+    # WEB_HOST=0.0.0.0 (plus CODESPAR_ALLOWED_HOSTS) exposes it to your network.
+    ports:
+      - '${WEB_HOST:-127.0.0.1}:${WEB_PORT:-31411}:31411'
+    volumes:
+      # Settings, API keys, sessions, generated problems, Claude login: persisted in ./data,
+      # owned by the user who owns ./data (the server switches to that uid at startup).
+      - ./data:/app/data
+      # The server starts one sibling container per session through the host's Docker daemon.
+      # SECURITY: access to this socket is root-equivalent access to the host.
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    environment:
+      CODESPAR_ALLOWED_HOSTS: ${CODESPAR_ALLOWED_HOSTS:-}
+      SESSION_IDLE_TTL_MS: ${SESSION_IDLE_TTL_MS:-1800000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    # Time for the server to end live sessions and remove their containers on stop/Ctrl+C.
+    stop_grace_period: 30s
