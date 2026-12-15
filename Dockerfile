@@ -58,7 +58,11 @@ RUN install -m 0755 docker/as-data-owner docker/claude /usr/local/bin/ \
 # host's loopback only (127.0.0.1:31411). The API server stays on the container's loopback.
 # TMPDIR: scratch dirs the server bind-mounts into sibling containers must be on the data mount.
 # CLAUDE_CONFIG_DIR: the Claude subscription login, persisted with the rest of data/.
+# IS_SANDBOX: the server stays root when data/ is root-owned (Docker Desktop, rootless Docker),
+# and Claude Code refuses bypassPermissions as root unless it runs in a declared sandbox. Its
+# built-in tools are disabled anyway (llm/sdkIsolation.ts); only CodeSpar's own tools run.
 ENV CODESPAR_IN_DOCKER=1 \
+    IS_SANDBOX=1 \
     WEB_HOST=0.0.0.0 \
     WEB_PORT=31411 \
     SERVER_HOST=127.0.0.1 \
