@@ -125,49 +125,42 @@ cd CodeSpar
 docker compose up
 ```
 
-The first run builds the CodeSpar image (a few minutes, about 2 GB). Then open
-<http://localhost:31411>, go to **Settings** (gear at the bottom left) to pick a provider, and
-click **Start session** on a problem. Check the API with `curl localhost:31411/api/health`.
+Open <http://localhost:31411>, pick a provider in **Settings** (gear at the bottom left), and
+click **Start session** on a problem. The first run builds the image (a few minutes). Stop with
+**Ctrl+C**: live sessions are ended and their containers removed; your data stays in `data/`.
+After a `git pull`, run `docker compose up --build`.
 
-Stop it with **Ctrl+C** (or `docker compose down` if you started it with `-d`): CodeSpar ends
-the live sessions and removes their containers first. Your data stays in `data/`. After a
-`git pull`, run `docker compose up --build` to rebuild the image.
+> **Security:** CodeSpar starts one container per session, so it mounts your Docker socket,
+> which is root-equivalent access to your machine. It has no authentication and only listens
+> on `127.0.0.1`: keep it that way (see [Access from another machine](#access-from-another-machine)).
 
-**Security: the CodeSpar container gets the host's Docker socket.** It starts one container
-per session through your Docker daemon, so `compose.yaml` mounts `/var/run/docker.sock`.
-Access to that socket is root-equivalent access to your machine: anything that takes over
-the CodeSpar container controls your host's Docker, and therefore your host. That is why the
-UI is only published on `127.0.0.1` by default; read
-[Access from another machine](#access-from-another-machine) before changing that.
-
-How it runs in Docker:
+<details>
+<summary>Docker details (rootless Docker, file ownership)</summary>
 
 - One container runs the web UI (port 31411, the only one published) and the API server, the
   same dev servers as `pnpm dev`. Sessions, problem validation and generation run in sibling
   containers on your host's Docker, exactly as from source.
 - The container switches to the user that owns `data/` (normally you: the directory comes
-  with the clone), so everything written there, including session workspaces, stays yours.
+  with the clone), so everything written there stays yours. If `data/` is missing, the Docker
+  daemon recreates it owned by root and CodeSpar runs as root: keep the directory.
 - Rootless Docker: point compose at your socket, e.g.
   `DOCKER_SOCKET=$XDG_RUNTIME_DIR/docker.sock docker compose up`.
+- Design notes: [`docs/SPEC.md`](docs/SPEC.md) §4 "Running in Docker".
+
+</details>
 
 ### Run from source (development)
 
-Needs **Node.js ≥ 22**, **pnpm** and **Docker**, with the `docker` CLI on the `PATH` and your
-user allowed to use the daemon (CodeSpar talks to the default socket, or to `DOCKER_HOST` if
-set).
+Needs **Node.js ≥ 22**, **pnpm** (`npm install -g pnpm` or `corepack enable`) and **Docker**,
+with your user allowed to use the daemon.
 
 ```sh
-npm install -g pnpm   # skip if pnpm is already installed (or use `corepack enable`, see below)
 pnpm install
 pnpm dev
 ```
 
-`pnpm dev` runs the web dev server on `127.0.0.1:31411` and the API server on
-`127.0.0.1:31412`, with hot reload. The exact pnpm version is pinned in the `packageManager`
-field of `package.json`, and you don't need to match it yourself: pnpm 10 or later downloads
-and runs the pinned version automatically. [Corepack](https://github.com/nodejs/corepack)
-(`corepack enable`) works too; it is bundled with Node.js 22–24 but not with Node.js 25 and
-later, where you first need `npm install -g corepack`.
+`pnpm dev` runs the web UI on `127.0.0.1:31411` and the API server on `127.0.0.1:31412`, with
+hot reload.
 
 ### Configuration
 
@@ -202,9 +195,7 @@ and rebuilds) or from source:
 - Docker only: `data/claude/` (the Claude subscription login, see
   [Claude subscription](#claude-subscription)) and `data/tmp/` (scratch, emptied at start).
 
-Deleting `data/` resets CodeSpar. With Docker, keep the empty `data/` directory (or recreate
-it as your user): if it is missing, the Docker daemon recreates it owned by root, and CodeSpar
-then runs as root.
+Deleting the contents of `data/` resets CodeSpar (with Docker, keep the directory itself).
 
 ### Access from another machine
 
