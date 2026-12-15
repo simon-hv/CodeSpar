@@ -13,7 +13,7 @@ spoiling the answer, and writes a graded debrief when you finish.
 - **Use your Claude subscription.** If you have Claude Pro or Max with Claude Code, CodeSpar
   runs on it: no API key needed. An Anthropic API key or an OpenRouter key work too.
 
-![A CodeSpar session: file tree, editor, brief and the agent panel in Ask mode](docs/images/session.png)
+![CodeSpar demo: start a session, read the brief, accept an agent diff, ask the coach for a hint, run the tests](docs/images/demo.gif)
 
 ## Contents
 
