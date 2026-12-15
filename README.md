@@ -22,7 +22,7 @@ spoiling the answer, and writes a graded debrief when you finish.
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Install and run](#install-and-run)
-  - [Run from source](#run-from-source-development) · [Configuration](#configuration) ·
+  - [Run with Node.js and pnpm](#run-with-nodejs-and-pnpm-without-compose) · [Configuration](#configuration) ·
     [Where your data lives](#where-your-data-lives) ·
     [Access from another machine](#access-from-another-machine)
 - [Providers and models](#providers-and-models)
@@ -101,7 +101,7 @@ Full specification: [`docs/SPEC.md`](docs/SPEC.md). Problem format:
 
 - **Docker** (Docker Engine with Compose v2, or Docker Desktop). That's all for
   `docker compose up`; running from source also needs Node.js and pnpm
-  (see [Run from source](#run-from-source-development)).
+  (see [Run with Node.js and pnpm](#run-with-nodejs-and-pnpm-without-compose)).
 - An LLM provider: a Claude Pro/Max subscription, an Anthropic API key, or an OpenRouter key
   (see [Providers and models](#providers-and-models)).
 
@@ -129,6 +129,8 @@ Open <http://localhost:31411>, pick a provider in **Settings** (gear at the bott
 click **Start session** on a problem. The first run builds the image (a few minutes). Stop with
 **Ctrl+C**: live sessions are ended and their containers removed; your data stays in `data/`.
 After a `git pull`, run `docker compose up --build`.
+Prefer not to use Compose? See
+[Run with Node.js and pnpm](#run-with-nodejs-and-pnpm-without-compose).
 
 > **Security:** CodeSpar starts one container per session, so it mounts your Docker socket,
 > which is root-equivalent access to your machine. It has no authentication and only listens
@@ -149,18 +151,21 @@ After a `git pull`, run `docker compose up --build`.
 
 </details>
 
-### Run from source (development)
+### Run with Node.js and pnpm (without Compose)
 
-Needs **Node.js ≥ 22**, **pnpm** (`npm install -g pnpm` or `corepack enable`) and **Docker**,
-with your user allowed to use the daemon.
+Runs CodeSpar directly on your machine, with hot reload (also the way to develop it). Needs
+**Node.js ≥ 22**, **pnpm** (`npm install -g pnpm` or `corepack enable`) and **Docker** (sessions
+still run in containers), with your user allowed to use the daemon.
 
 ```sh
+git clone https://github.com/simon-hv/CodeSpar.git
+cd CodeSpar
 pnpm install
 pnpm dev
 ```
 
-`pnpm dev` runs the web UI on `127.0.0.1:31411` and the API server on `127.0.0.1:31412`, with
-hot reload.
+Open <http://localhost:31411>. `pnpm dev` runs the web UI on `127.0.0.1:31411` and the API
+server on `127.0.0.1:31412`.
 
 ### Configuration
 
