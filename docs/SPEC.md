@@ -201,8 +201,11 @@ needs Docker. Choices:
 - Ownership: `./data` is bind-mounted at `/app/data`; `data/.gitkeep` is tracked so a clone's
   `data/` belongs to the user who cloned it. The entrypoint (root) switches to the uid/gid owning
   `data/` plus the socket's group (`setpriv`), so the server — and the session containers that
-  run as the server's uid — write host-user-owned files. A root-owned `data/` (rootless Docker,
-  or a daemon-created dir), or a uid that can't use the socket, keeps root.
+  run as the server's uid — write host-user-owned files. A root-owned `data/` falls back to uid
+  1000 when that uid can actually create a file there (Docker Desktop / OrbStack shared folders
+  show as root-owned but accept any uid, and files land owned by the host user). Otherwise
+  (rootless Docker, a daemon-created dir on Linux) or when the uid can't use the socket, the
+  server keeps root; `IS_SANDBOX=1` (image env) lets the Claude subscription provider run then.
 - Claude subscription: `CLAUDE_CONFIG_DIR=data/claude`; the user logs in once with
   `docker compose exec codespar claude auth login`. API-key providers need nothing extra.
 

@@ -109,7 +109,7 @@ Notes:
 
 - Works on **x86_64 and arm64**. Problem images use official `node`/`python` base images.
   CodeSpar is developed and tested on Linux (including a Raspberry Pi 5 with 8 GB); macOS
-  (Docker Desktop) and Windows (WSL 2) are less tested.
+  (Docker Desktop, OrbStack) and Windows (WSL 2) are less tested.
 - **Raspberry Pi OS** disables the memory cgroup by default, so Docker can't enforce the
   session memory limit. The server prints a warning at startup; to fix it, add
   `cgroup_enable=memory` to `/boot/firmware/cmdline.txt` and reboot.

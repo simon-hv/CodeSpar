@@ -4,28 +4,44 @@
 # Everything CodeSpar and its session containers (which run as the server's uid) write in data/
 # then stays owned by that user on the host.
 #
-# A root-owned data dir (rootless Docker, Docker Desktop's file sharing, or a dir the daemon
-# created) keeps root: there root maps to the host user, or nothing better is known. Same when
-# that user could not use the Docker socket. Not root already: runs the command as is.
+# A root-owned data dir: Docker Desktop and OrbStack show shared host folders as root-owned but
+# let any uid write there (files land owned by the host user on the host), so the command runs
+# as the fallback uid 1000 when that uid can really create a file in data/. Otherwise (rootless
+# Docker, where root already is the host user, or a dir the daemon created on Linux) it keeps
+# root. Same when the chosen user could not use the Docker socket. Not root already: runs the
+# command as is.
 set -euo pipefail
 
 DATA_DIR="${MOCK_CODING_DATA_DIR:-/app/data}"
 SOCKET="${DOCKER_HOST:-unix:///var/run/docker.sock}"
 SOCKET="${SOCKET#unix://}"
+FALLBACK_UID=1000
 
 if [ "$(id -u)" = 0 ] && [ -d "$DATA_DIR" ]; then
   uid="$(stat -c %u "$DATA_DIR")"
   gid="$(stat -c %g "$DATA_DIR")"
-  if [ "$uid" != 0 ]; then
-    groups="$gid"
-    if [ -S "$SOCKET" ]; then groups="$groups,$(stat -c %g "$SOCKET")"; fi
-    drop=(setpriv --reuid="$uid" --regid="$gid" --groups="$groups" --inh-caps=-all)
-    if [ ! -S "$SOCKET" ] || "${drop[@]}" test -r "$SOCKET" -a -w "$SOCKET"; then
-      # root's HOME isn't writable by that uid.
-      export HOME=/tmp
-      exec "${drop[@]}" "$@"
-    fi
-    echo "codespar: uid $uid cannot use $SOCKET: running as root (files in data/ may be owned by root)" >&2
+  fallback=0
+  if [ "$uid" = 0 ]; then
+    uid="$FALLBACK_UID"
+    gid="$FALLBACK_UID"
+    fallback=1
   fi
+  groups="$gid"
+  if [ -S "$SOCKET" ]; then groups="$groups,$(stat -c %g "$SOCKET")"; fi
+  drop=(setpriv --reuid="$uid" --regid="$gid" --groups="$groups" --inh-caps=-all)
+  ok=1
+  if [ "$fallback" = 1 ]; then
+    # Mode bits on shared folders don't tell: try to create (and remove) a file.
+    # shellcheck disable=SC2016
+    "${drop[@]}" sh -c 'f="$(mktemp -p "$1" .codespar-probe.XXXXXX)" && rm -f "$f"' sh \
+      "$DATA_DIR" 2>/dev/null || ok=0
+  fi
+  if [ -S "$SOCKET" ] && ! "${drop[@]}" test -r "$SOCKET" -a -w "$SOCKET"; then ok=0; fi
+  if [ "$ok" = 1 ]; then
+    # root's HOME isn't writable by that uid.
+    export HOME=/tmp
+    exec "${drop[@]}" "$@"
+  fi
+  echo "codespar: uid $uid cannot write to $DATA_DIR or use $SOCKET: running as root" >&2
 fi
 exec "$@"
